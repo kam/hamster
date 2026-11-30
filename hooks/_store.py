@@ -8,11 +8,16 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _common import frontmatter, has_navigator, memory_dir  # noqa: E402
 
 MAX_EXISTING = 15
+MAX_SOLUTIONS_DOCS = 6
+# user/feedback are the memory home on the context map; project stays so
+# memories written before the map still count as already recorded.
+MEMORY_TYPES = ("user", "feedback", "project")
 
 
 def _nav(args, timeout=8):
@@ -64,7 +69,7 @@ def navigator_get(slug):
         return None
 
 
-def memory_lessons(cwd, types=("feedback", "project"), limit=MAX_EXISTING):
+def memory_lessons(cwd, types=MEMORY_TYPES, limit=MAX_EXISTING):
     """[(name, description)] for auto-memory files of the given types, newest first."""
     mem = memory_dir(cwd)
     out = []
@@ -89,14 +94,27 @@ def memory_lessons(cwd, types=("feedback", "project"), limit=MAX_EXISTING):
     return out
 
 
-def existing_lessons(cwd, query=None, project=None):
-    """Merged view for the retro: Navigator solutions hits first, then auto-memory.
-    Returns [(label, description)]; label is `solutions/<slug>` or the memory name."""
+def docs_solutions_lessons(cwd, limit=MAX_SOLUTIONS_DOCS):
+    """[(`docs/solutions/<file>`, "")] for this repo's solutions docs, newest first."""
+    d = Path(cwd) / "docs" / "solutions"
+    try:
+        files = sorted(d.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return []
+    return [(f"docs/solutions/{p.name}", "") for p in files[:limit]]
+
+
+def existing_lessons(cwd, query=None, project=None, root=None):
+    """Merged view for the retro: Navigator solutions hits first, then the repo's
+    docs/solutions/ files (under `root`, default `cwd`), then auto-memory. Returns
+    [(label, description)]; label is `solutions/<slug>`, `docs/solutions/<file>`
+    or the memory name."""
     out = [(slug, title) for slug, title in navigator_search(query, limit=5)] if query else []
     if project:
         for slug, title in navigator_search(None, limit=3, source_project=project):
             if all(slug != s for s, _ in out):
                 out.append((slug, title))
+    out += docs_solutions_lessons(root or cwd)
     out += memory_lessons(cwd)
     return out
 
@@ -120,6 +138,7 @@ def memory_path_for(cwd, name):
 
 
 __all__ = [
+    "docs_solutions_lessons",
     "existing_lessons",
     "memory_lessons",
     "memory_path_for",

@@ -1,6 +1,6 @@
 ---
-description: Turn a lesson (auto-memory name, Navigator solutions slug, or free text) into a deterministic hamster rule with keep-tests. Refuses to install a blocking rule that is not proven.
-argument-hint: "<memory-name | solutions/slug | "text"> [--scope user|project]"
+description: Turn a lesson (auto-memory name, Navigator solutions slug, docs/solutions/ file, or free text) into a deterministic hamster rule with keep-tests. Refuses to install a blocking rule that is not proven.
+argument-hint: "<memory-name | solutions/slug | docs/solutions/file.md | "text"> [--scope user|project]"
 ---
 Promote a lesson into a rule the `rule-guard` hook enforces without the model's help. A rule earns its place only if a test proves it blocks the bad shape and passes the good one.
 
@@ -9,6 +9,7 @@ Promote a lesson into a rule the `rule-guard` hook enforces without the model's 
 `$ARGUMENTS` is one of:
 - an auto-memory name → read `~/.claude/projects/<cwd-slug>/memory/<name>.md`
 - `solutions/<slug>` → `navigator get solutions/<slug>`
+- `docs/solutions/<file>.md` → read that file in this repo; promote one dated entry, not the whole file
 - free text → use as-is
 
 Extract the **shape** the lesson forbids: a command pattern, a path, a flag, a file being edited. If the lesson is about judgement (when to ask, how to plan) and has no textual shape a regex can catch, stop and say so in one line — it stays a memory, not a rule.
@@ -25,7 +26,7 @@ Write `/tmp/hamster-rule-<id>.json` in this format (`${CLAUDE_PLUGIN_ROOT}/rules
   "pattern": "<python regex>",    // "flags": "i" case-insensitive, "q" ignore quoted text in grep/rg/echo-only calls
   "action": "block",              // or warn, or rewrite (then add "replace": "<re.sub template>")
   "message": "<what to do instead, one sentence>",
-  "source": "memory:<name>" | "solutions/<slug>" | "text",
+  "source": "memory:<name>" | "solutions/<slug>" | "docs/solutions/<file>.md" | "text",
   "keep": false,                  // true = never listed for pruning (hard-safety rules)
   "tests": [
     {"input": "<the exact bad shape>", "expect": "block"},   // rewrite rules: "expect": "rewrite", "output": "<exact result>"
@@ -50,5 +51,6 @@ Optional `when` gate (`files_exist`, `path_glob` for Edit/Write, `branch`, `bran
 
 - Memory source: add `promoted_to: rule/<id>` under `metadata:` in the memory file's frontmatter (Read it first, then Edit).
 - Navigator source: `navigator update solutions/<slug> --set promoted_to=rule/<id> --actor agent:claude-code`.
+- `docs/solutions/` source: append ` Promoted to rule/<id>.` to the promoted entry (Read it first, then Edit).
 
 Report in three lines: rule path, the tests run, where the back-link went. The rule is live on the next tool call — hooks reload rules on every call.
