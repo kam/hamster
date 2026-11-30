@@ -17,7 +17,7 @@ The guide behind it, with my own fire counts and when to block versus rewrite: [
 | Piece | Event | Does |
 |---|---|---|
 | `hooks/tool-failure-log.py` | PostToolUseFailure | One JSONL line per failed tool call, `~/.claude/hamster/session-errors/` |
-| `hooks/error-retro.py` | Stop | After 8 new errors, blocks the stop once and asks for the one durable lesson. Fingerprint ledger says "seen in N sessions across M projects". |
+| `hooks/error-retro.py` | Stop | After 8 new errors, blocks the stop once and asks for the one durable lesson: a project fact to `docs/solutions/`, memory only for a user or feedback fact. Fingerprint ledger says "seen in N sessions across M projects". |
 | `hooks/rule-guard.py` | PreToolUse Bash/Edit/Write | Applies every rule; `block` = exit 2 with the message, `rewrite` = the call runs substituted (`updatedInput`) and Claude is told what ran, `warn` = note. Counts fires. |
 | `hooks/wake-guard.py` | PreToolUse SendMessage | Prices a message to a sub-agent idle past its ~5-minute cache with 60k+ tokens: the re-write cost goes to the user (`systemMessage`) and the model (`additionalContext`); the send proceeds. Until 0.8.4 it blocked once — every block was a round-2 brief only that agent could take. `HAMSTER_WAKE_GUARD=0` disables. |
 | `hooks/stale-guard.py` | UserPromptSubmit | Prices the first prompt into a chat idle past its ~1-hour cache with 100k+ tokens: what the reload cost and that `/handoff` + `/clear` is cheaper for a new topic, to the user and the model; the prompt proceeds (until 0.8.4 it blocked once, after the cost was already paid). Slash commands pass. `HAMSTER_STALE_GUARD=0` disables. |
@@ -32,7 +32,8 @@ The guide behind it, with my own fire counts and when to block versus rewrite: [
 | `skills/decisions` | `/decisions init\|record\|supersede\|archive\|mine` | The decision log; `mine` backfills `proposed` rows from past transcripts and handoffs |
 | `skills/handoff` | `/handoff`, `/handoff resume`, `/handoff done` | Durable session state instead of lossy compaction |
 | `/hamster:standup` | command | Where things stand: open Navigator tasks by status, the next one to pick up, what waits on humans. Read-only; handoff + git log without Navigator |
-| `/hamster:retro` | command | Manual retrospective; routes each fix to rule / skill / CLAUDE.md / memory / Navigator |
+| `/hamster:retro` | command | Manual retrospective; routes each fix by the context map to rule / skill / project doc / CLAUDE.md / memory / Navigator, project docs before `CLAUDE.md` |
+| `references/context-map.md` | vendored | Where each kind of project fact lives and the admission test for a `CLAUDE.md` line. Canonical in dev-lead; refresh with the monorepo's `scripts/check-vendored.py --fix`, never edit here |
 | `/hamster:promote <lesson>` | command | Drafts a rule + tests from a memory, Navigator node or text; installs only when green |
 | `/hamster:rules` | command | Fire counts, untested rules, prune candidates (deletion needs your click) |
 | `/hamster:test` | command | Keep-tests for every rule + hook scenario tests |
@@ -90,7 +91,7 @@ A rewrite is emitted as PreToolUse `updatedInput`; Claude sees the rule's messag
 
 ## Navigator (optional)
 
-You do not need Navigator. Navigator is the author's markdown store for tasks, specs and lessons, and it is not yet public. Every Navigator step needs the `navigator` CLI and is skipped without it: lessons go to Claude Code auto-memory, `/hamster:standup` reports from the handoff and git log, and `/handoff done` skips the session record.
+You do not need Navigator. Navigator is the author's markdown store for tasks, specs and lessons, and it is not yet public. Every Navigator step needs the `navigator` CLI and is skipped without it: project lessons go to the repo's `docs/solutions/`, user and feedback lessons to Claude Code auto-memory, `/hamster:standup` reports from the handoff and git log, and `/handoff done` skips the session record.
 
 When the `navigator` CLI is on `PATH`, hamster reads and writes cross-project lessons as `solutions` nodes and session records as `sessions` nodes: the retro lists matching solutions as "already recorded", `/handoff done` files a session node, `/hamster:promote` back-links the node with `promoted_to`, and session start shows this repo's earlier lessons. Nothing writes the vault markdown directly.
 

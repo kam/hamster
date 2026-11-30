@@ -1,5 +1,5 @@
 ---
-description: Retrospective on the current session — prompting, tooling, context, errors — routed into durable fixes (rule, skill, CLAUDE.md, memory). The manual counterpart of the error-retro Stop hook.
+description: Retrospective on the current session — prompting, tooling, context, errors — routed by the context map into durable fixes (rule, skill, project doc, CLAUDE.md, memory). The manual counterpart of the error-retro Stop hook.
 ---
 You are conducting a retrospective on the **current Claude Code session**. Your goal is to help the user become a more effective collaborator with you, and to help yourself work more efficiently through better skills, memory, and instructions. Be candid and specific — generic advice is useless.
 
@@ -64,9 +64,9 @@ If the user prompted well throughout, say so. Do not invent criticism.
 
 For each issue above that has a durable fix, **decide where it belongs before you write the proposal**. Routing comes first — a good fix in the wrong place is either dead weight (bloats unrelated sessions) or under-reach (re-learned in every project). Do not default to project memory; justify the destination.
 
-**Routing decision (run this per fix, before drafting):**
-1. **Transferable across projects, or specific to this one?** Cross-project → a command/skill/agent definition or global CLAUDE.md. Project-specific → project CLAUDE.md or project memory.
-2. **Behavior or fact?** A rule about *how to run a recurring task* belongs in the command/skill/agent that runs it, so it actually fires — not in passive memory. A fact to recall belongs in memory/CLAUDE.md.
+**Routing decision (run this per fix, before drafting).** Read `${CLAUDE_PLUGIN_ROOT}/references/context-map.md` first: it names the home for each kind of project fact and the admission test a `CLAUDE.md` line must pass.
+1. **Transferable across projects, or specific to this one?** Cross-project → a command/skill/agent definition or global CLAUDE.md. Project-specific → a hamster rule, `docs/solutions/`, or `docs/dev/<topic>.md` first; project `CLAUDE.md` only when the fact passes the map's admission test.
+2. **Behavior or fact?** A rule about *how to run a recurring task* belongs in the command/skill/agent that runs it, so it actually fires — not in passive memory. A project fact to recall belongs in its map row (`docs/solutions/` for a lesson, `docs/dev/<topic>.md` for how a component behaves); memory holds only how the user works.
 3. **Don't over-elevate.** A narrow, project-bound technique does NOT belong in global CLAUDE.md or a general skill just because it's reusable in principle — global loads into every unrelated session, and a niche addition bloats a general skill. Elevate only when the fix genuinely fires across projects; otherwise keep it project-scoped and say why.
 
 Pick exactly ONE target per fix. **First ask: can a hook catch this without the model?** A command shape, a path, a flag, a file that must not be edited — anything a regex can see is a rule, and a rule never has to be remembered.
@@ -76,13 +76,15 @@ Pick exactly ONE target per fix. **First ask: can a hook catch this without the 
 - **A skill** (`~/.claude/skills/<name>/SKILL.md`, or a plugin's `skills/<name>/SKILL.md`) — when the fix changes a skill's procedure; name the section to edit
 - **An agent** (agent definition file) — when the fix changes how a specific subagent should be prompted or behave
 - **Global CLAUDE.md** (`~/.claude/CLAUDE.md`) — passive cross-project rules
-- **Project CLAUDE.md** (`<cwd>/CLAUDE.md`) — project-specific conventions/gotchas
-- **Project auto-memory** (`~/.claude/projects/<project-slug>/memory/`) — feedback, user, project, or reference facts. Use the format from the auto-memory system prompt; add `decay_days: 120` under `metadata:` so `memory-prune` can retire it.
+- **Project solutions doc** (`docs/solutions/YYYY-MM-<topic>.md`) — a project lesson: a root cause that wasn't where the symptom pointed, a tooling trap, an approach abandoned and why. A few dated lines; update the topic's file if one exists
+- **Project reference doc** (the stack's own, else `docs/dev/<topic>.md`) — how a component, field or check behaves; never a file `CLAUDE.md` `@`-imports
+- **Project CLAUDE.md** (`<cwd>/CLAUDE.md`) — last resort for a project fact: only a command, hard rule or gotcha that bites on any task and that a one-line pointer cannot carry (the map's admission test). It is capped at 20,000 bytes and guarded
+- **Project auto-memory** (`~/.claude/projects/<project-slug>/memory/`) — user or feedback facts: how the user works, their preferences and corrections. Not project facts; those take a row above. Use the format from the auto-memory system prompt; add `decay_days: 120` under `metadata:` so `memory-prune` can retire it.
 - **Navigator `solutions` node** — when the lesson recurred across projects and `navigator` is on PATH: `printf '<Why + How to apply>' | navigator insert --type solutions --title "<cause pattern>" --tags <a,b> --source-project "<repo>" --body - --actor agent:claude-code`. Never write the vault markdown directly.
 
 Each proposal should have:
 - **Target**: file path
-- **Type**: rule / command / skill / agent / global CLAUDE.md / project CLAUDE.md / memory / solutions node
+- **Type**: rule / command / skill / agent / global CLAUDE.md / solutions doc / reference doc / project CLAUDE.md / memory / solutions node
 - **Scope rationale**: one line — why THIS destination over the alternatives (transferable vs project-bound; behavior vs fact). If you considered elevating to global/skill and rejected it, state the dead-weight trade-off.
 - **Change**: a literal diff or precise description ("add this bullet under section X", "change line Y from … to …")
 - **Why**: which session issue this resolves
@@ -99,7 +101,7 @@ Wait for the user's selection.
 
 For each approved proposal:
 
-- **Command / skill / agent / CLAUDE.md changes**: use the `Edit` tool. Read the file first if you haven't already this turn. Make the edit exactly as proposed — do not silently expand scope. If the proposal touches a command, skill, or agent outside the user's home directory (e.g. a plugin-provided one), warn the user the change may be overwritten by plugin updates.
+- **Command / skill / agent / CLAUDE.md / project doc changes**: use the `Edit` tool (`Write` for a new `docs/solutions/` or `docs/dev/` file). Read the file first if you haven't already this turn. Make the edit exactly as proposed — do not silently expand scope. If the proposal touches a command, skill, or agent outside the user's home directory (e.g. a plugin-provided one), warn the user the change may be overwritten by plugin updates.
 - **Rules**: invoke `/hamster:promote <memory-name or text>`; it drafts, proves and installs the rule and refuses on a red test.
 - **Memory writes**: follow the two-step memory process from the auto-memory system prompt — write the memory file with frontmatter, then add a one-line entry to `MEMORY.md`. Check whether an existing memory should be updated instead of creating a duplicate.
 - After applying, report what was changed in a brief summary (file paths only, not full diffs).
