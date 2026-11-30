@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -106,12 +107,15 @@ def test_existing_lessons_lists_docs_solutions(env, tmp_path):
     sol = repo / "docs" / "solutions"
     sol.mkdir(parents=True)
     for i in range(8):
-        (sol / f"2026-11-topic-{i}.md").write_text("x")
+        f = sol / f"2026-11-topic-{i}.md"
+        f.write_text("x")
+        os.utime(f, (1_700_000_000 + i, 1_700_000_000 + i))
     (sol / "notes.txt").write_text("not a lesson")
+    (sol / "dangling.md").symlink_to(sol / "missing.md")  # unstat-able: sorts last, never raises
     labels = [n for n, _ in st.existing_lessons(str(tmp_path / "elsewhere"), root=str(repo))]
-    assert len(labels) == st.MAX_SOLUTIONS_DOCS
-    assert all(n.startswith("docs/solutions/2026-11-topic-") for n in labels)
-    assert st.existing_lessons(str(tmp_path / "elsewhere")) == []  # root defaults to cwd
+    assert labels == [f"docs/solutions/2026-11-topic-{i}.md" for i in range(7, 1, -1)]
+    assert [n for n, _ in st.existing_lessons(str(repo))] == labels  # root defaults to cwd
+    assert st.existing_lessons(str(tmp_path / "elsewhere")) == []
 
 
 def test_retro_reason_lists_docs_solutions_from_repo_root(env, tmp_path):
@@ -136,6 +140,7 @@ def test_memory_lessons_types(env, monkeypatch, tmp_path):
     for t in ("user", "feedback", "project", "reference"):
         (mem / f"{t}-fact.md").write_text(
             f"---\nname: {t}-fact\ndescription: a {t} fact\nmetadata:\n  type: {t}\n---\nbody\n")
+    (mem / "dangling.md").symlink_to(mem / "missing.md")  # must not abort the list
     monkeypatch.setattr(st, "memory_dir", lambda cwd: mem)
     names = {n for n, _ in st.memory_lessons("/tmp/x")}
     assert names == {"user-fact", "feedback-fact", "project-fact"}

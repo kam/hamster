@@ -69,14 +69,29 @@ def navigator_get(slug):
         return None
 
 
+def _mtime(p):
+    """File mtime, or -1 for an entry that cannot be stat'ed (sorts it last)."""
+    try:
+        return p.stat().st_mtime
+    except OSError:
+        return -1
+
+
+def _newest_md(d):
+    """`*.md` files in `d`, newest first; [] when `d` cannot be listed."""
+    try:
+        return sorted(d.glob("*.md"), key=_mtime, reverse=True)
+    except OSError:
+        return []
+
+
 def memory_lessons(cwd, types=MEMORY_TYPES, limit=MAX_EXISTING):
     """[(name, description)] for auto-memory files of the given types, newest first."""
     mem = memory_dir(cwd)
     out = []
     if not mem.is_dir():
         return out
-    files = sorted(mem.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True)
-    for p in files:
+    for p in _newest_md(mem):
         if p.name == "MEMORY.md":
             continue
         try:
@@ -96,11 +111,7 @@ def memory_lessons(cwd, types=MEMORY_TYPES, limit=MAX_EXISTING):
 
 def docs_solutions_lessons(cwd, limit=MAX_SOLUTIONS_DOCS):
     """[(`docs/solutions/<file>`, "")] for this repo's solutions docs, newest first."""
-    d = Path(cwd) / "docs" / "solutions"
-    try:
-        files = sorted(d.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True)
-    except OSError:
-        return []
+    files = _newest_md(Path(cwd) / "docs" / "solutions")
     return [(f"docs/solutions/{p.name}", "") for p in files[:limit]]
 
 

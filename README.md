@@ -34,7 +34,7 @@ The guide behind it, with my own fire counts and when to block versus rewrite: [
 | `/hamster:standup` | command | Where things stand: open Navigator tasks by status, the next one to pick up, what waits on humans. Read-only; handoff + git log without Navigator |
 | `/hamster:retro` | command | Manual retrospective; routes each fix by the context map to rule / skill / project doc / CLAUDE.md / memory / Navigator, project docs before `CLAUDE.md` |
 | `references/context-map.md` | vendored | Where each kind of project fact lives and the admission test for a `CLAUDE.md` line. Canonical in dev-lead; refresh with the monorepo's `scripts/check-vendored.py --fix`, never edit here |
-| `/hamster:promote <lesson>` | command | Drafts a rule + tests from a memory, Navigator node or text; installs only when green |
+| `/hamster:promote <lesson>` | command | Drafts a rule + tests from a memory, Navigator node, `docs/solutions/` file or text; installs only when green |
 | `/hamster:rules` | command | Fire counts, untested rules, prune candidates (deletion needs your click) |
 | `/hamster:test` | command | Keep-tests for every rule + hook scenario tests |
 | `/hamster:lm` | command | Point the local-model slot at your server; pick fast + quality models |
