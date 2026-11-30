@@ -54,6 +54,12 @@ def test_log_then_retro_fires_once(env):
     assert "8 tool errors" in out["reason"]
     assert "hamster:promote" in out["reason"]
     assert "navigator insert" not in out["reason"]  # no CLI on PATH
+    # AC-CTXM-12: project facts to docs/solutions/, memory only for user/feedback
+    assert "docs/solutions/" in out["reason"]
+    assert "type user or feedback" in out["reason"]
+    assert "type feedback or project" not in out["reason"]
+    assert str(ROOT / "references" / "context-map.md") in out["reason"]
+    assert (ROOT / "references" / "context-map.md").is_file()
     # second stop in the same session: MAX_FIRES=1 → silent
     for i in range(8):
         run(LOG, {"session_id": sid, "cwd": "/tmp/proj", "tool_name": "Bash",

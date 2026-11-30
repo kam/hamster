@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Stop hook: when a session has accumulated many tool errors, block the stop
-once and ask Claude to write the durable lesson to auto-memory.
+once and ask Claude to write the durable lesson to its home on the context map
+(references/context-map.md): a project fact to docs/solutions/, a user or
+feedback fact to auto-memory.
 
 Deterministic trigger (error count), model-written lesson. Fires when
 >= THRESHOLD new errors have occurred since the last time it fired for this
@@ -16,7 +18,7 @@ Three mechanisms borrowed from claude-reflect-system / ECC (2026-09-04):
     "seen in N earlier sessions across M projects";
   * recurrence-gated promotion — a pattern seen in >= 2 projects is told to
     go to the Navigator store as a `solutions` node (`navigator insert`), not
-    project memory (NAV-T6c, 2026-09-04);
+    a project doc or memory (NAV-T6c, 2026-09-04);
   * existing-lesson list — feedback-type memory names + descriptions are
     passed in, so "already recorded" is a fact, not a hope.
 
@@ -47,6 +49,8 @@ THRESHOLD = int(os.environ.get("ERROR_RETRO_THRESHOLD", "8"))
 # and drops the tax.
 MAX_FIRES = int(os.environ.get("ERROR_RETRO_MAX_FIRES", "1"))
 MARKER_DIR = state_dir("session-errors")
+CONTEXT_MAP = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "references", "context-map.md")
 LEDGER = MARKER_DIR / "ledger.json"
 SNIPPET_LEN = 140
 MAX_SNIPPETS = 8
@@ -225,7 +229,7 @@ def main():
     if cross_project and has_navigator():
         promo = ("At least one pattern recurred in another project: that lesson is "
                  "transferable, so save it as a Navigator `solutions` node instead of "
-                 "project memory. First `navigator search \"<cause>\" --type solutions "
+                 "a project doc or memory. First `navigator search \"<cause>\" --type solutions "
                  "--limit 3` and `navigator update <slug> --body - --actor agent:claude-code` "
                  "if one already covers it; otherwise\n"
                  "  printf '<Why + How to apply>' | navigator insert --type solutions "
@@ -247,12 +251,17 @@ def main():
         f"1. Find the durable lesson — the cause pattern behind the errors, not the "
         f"individual failures. Skip one-offs (typos, transient network, a single "
         f"missing Read).\n"
-        f"2. If a lesson exists and is not already recorded, write ONE memory file "
-        f"in `{mem}/` (auto-memory frontmatter, type feedback or project, with "
-        f"**Why** and **How to apply**, and `metadata.decay_days: {DECAY_DAYS}` so it "
-        f"can be pruned when stale) and add its one-line entry to MEMORY.md. "
-        f"If a fix belongs in a hook, skill, or CLAUDE.md instead, say so in one "
-        f"line rather than writing memory. If the lesson is a *pattern a hook could "
+        f"2. If a lesson exists and is not already recorded, write it to ONE home "
+        f"(map: `{CONTEXT_MAP}`). A project fact — a tooling trap, a root cause that "
+        f"wasn't where the symptom pointed, an approach abandoned and why — goes to "
+        f"this repo's `docs/solutions/YYYY-MM-<topic>.md`: a few dated lines with the "
+        f"why, extending the topic's file if one exists. Write memory only for a user "
+        f"or feedback fact (how the user works, a correction they gave): ONE file in "
+        f"`{mem}/` (auto-memory frontmatter, type user or feedback, with **Why** and "
+        f"**How to apply**, and `metadata.decay_days: {DECAY_DAYS}` so it can be "
+        f"pruned when stale) plus its one-line entry in MEMORY.md. Do not add the "
+        f"lesson to `CLAUDE.md`; it is capped and loads every turn. If a fix belongs "
+        f"in a hook or skill instead, say so in one line. If the lesson is a *pattern a hook could "
         f"catch* (a command shape, a path, a flag), say `/hamster:promote <name>` "
         f"is the next step.\n"
         f"3. Tell the user in one line what you saved, or that nothing was durable.\n"

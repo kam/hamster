@@ -128,6 +128,9 @@ export default function (pi: ExtensionAPI) {
 			for (const entry of pre) {
 				if (!matches(entry, claudeName)) continue;
 				for (const hook of entry.hooks) {
+					// No session_id, and stdout is dropped: dev-lead's git-guard reads a
+					// payload without one as pi's and blocks instead of rewriting
+					// (`updatedInput`). Sending a real session_id here breaks that.
 					const r = run(hook, { hook_event_name: "PreToolUse", tool_name: claudeName, tool_input: ti, cwd: ctx.cwd }, ctx.cwd);
 					if (r.code === 2) return { block: true, reason: r.err || r.out || `blocked by ${PLUGIN} hook` };
 				}
