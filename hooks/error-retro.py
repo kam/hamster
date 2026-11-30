@@ -19,8 +19,9 @@ Three mechanisms borrowed from claude-reflect-system / ECC (2026-09-04):
   * recurrence-gated promotion — a pattern seen in >= 2 projects is told to
     go to the Navigator store as a `solutions` node (`navigator insert`), not
     a project doc or memory (NAV-T6c, 2026-09-04);
-  * existing-lesson list — feedback-type memory names + descriptions are
-    passed in, so "already recorded" is a fact, not a hope.
+  * existing-lesson list — Navigator `solutions` hits, the repo's
+    docs/solutions/ filenames and user/feedback/project memory names +
+    descriptions are passed in, so "already recorded" is a fact, not a hope.
 
 Lessons written via this hook carry `decay_days` in frontmatter metadata so
 memory-prune.py (SessionStart) can archive them when they go stale.
@@ -217,10 +218,12 @@ def main():
 
     mem = memory_dir(cwd)
     top = counts.most_common(1)[0][0] if counts else None
-    existing = existing_lessons(cwd, query=top, project=project)
+    root = project_key if os.path.isdir(project_key) else cwd
+    existing = existing_lessons(cwd, query=top, project=project, root=root)
     existing_block = ""
     if existing:
-        existing_block = ("Already recorded (Navigator `solutions/…` slugs and this project's memory; "
+        existing_block = ("Already recorded (Navigator `solutions/…` slugs, this repo's "
+                          "`docs/solutions/` files and this project's memory; "
                           "update one of these rather than adding a near-duplicate):\n"
                           + "\n".join(f"- {n}: {d}" if d else f"- {n}" for n, d in existing)
                           + "\n")
@@ -260,7 +263,9 @@ def main():
         f"`{mem}/` (auto-memory frontmatter, type user or feedback, with **Why** and "
         f"**How to apply**, and `metadata.decay_days: {DECAY_DAYS}` so it can be "
         f"pruned when stale) plus its one-line entry in MEMORY.md. Do not add the "
-        f"lesson to `CLAUDE.md`; it is capped and loads every turn. If a fix belongs "
+        f"lesson to `CLAUDE.md`: it is capped and loads every turn, and this hook "
+        f"writes without the user's review; if the lesson passes the map's admission "
+        f"test, propose the line through `/hamster:retro`, which asks first. If a fix belongs "
         f"in a hook or skill instead, say so in one line. If the lesson is a *pattern a hook could "
         f"catch* (a command shape, a path, a flag), say `/hamster:promote <name>` "
         f"is the next step.\n"

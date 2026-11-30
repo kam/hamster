@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -60,6 +61,8 @@ def test_log_then_retro_fires_once(env):
     assert "type feedback or project" not in out["reason"]
     assert str(ROOT / "references" / "context-map.md") in out["reason"]
     assert (ROOT / "references" / "context-map.md").is_file()
+    assert "writes without the user's review" in out["reason"]
+    assert "/hamster:retro" in out["reason"]
     # second stop in the same session: MAX_FIRES=1 → silent
     for i in range(8):
         run(LOG, {"session_id": sid, "cwd": "/tmp/proj", "tool_name": "Bash",
@@ -96,3 +99,55 @@ def test_store_uses_navigator_stub(env, monkeypatch, tmp_path):
     assert st.navigator_search("anything") == [("solutions/x", "X lesson")]
     merged = st.existing_lessons("/tmp/nowhere", query="q", project="p")
     assert merged[0] == ("solutions/x", "X lesson")
+
+
+def test_existing_lessons_lists_docs_solutions(env, tmp_path):
+    st = load("_store")
+    repo = tmp_path / "repo"
+    sol = repo / "docs" / "solutions"
+    sol.mkdir(parents=True)
+    for i in range(8):
+        f = sol / f"2026-11-topic-{i}.md"
+        f.write_text("x")
+        os.utime(f, (1_700_000_000 + i, 1_700_000_000 + i))
+    (sol / "notes.txt").write_text("not a lesson")
+    (sol / "dangling.md").symlink_to(sol / "missing.md")  # unstat-able: sorts last, never raises
+    labels = [n for n, _ in st.existing_lessons(str(tmp_path / "elsewhere"), root=str(repo))]
+    assert labels == [f"docs/solutions/2026-11-topic-{i}.md" for i in range(7, 1, -1)]
+    assert [n for n, _ in st.existing_lessons(str(repo))] == labels  # root defaults to cwd
+    assert st.existing_lessons(str(tmp_path / "elsewhere")) == []
+
+
+def test_retro_reason_lists_docs_solutions_from_repo_root(env, tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "docs" / "solutions").mkdir(parents=True)
+    (repo / "docs" / "solutions" / "2026-11-trap.md").write_text("x")
+    sub = repo / "app"
+    sub.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    for i in range(8):
+        run(LOG, {"session_id": "s5", "cwd": str(sub), "tool_name": "Bash",
+                  "tool_input": {"command": "x"}, "error": f"boom {i}"})
+    out = json.loads(run(RETRO, {"session_id": "s5", "cwd": str(sub),
+                                 "stop_hook_active": False}).stdout)
+    assert "- docs/solutions/2026-11-trap.md" in out["reason"]
+
+
+def test_memory_lessons_types(env, monkeypatch, tmp_path):
+    st = load("_store")
+    mem = tmp_path / "mem"
+    mem.mkdir()
+    for t in ("user", "feedback", "project", "reference"):
+        (mem / f"{t}-fact.md").write_text(
+            f"---\nname: {t}-fact\ndescription: a {t} fact\nmetadata:\n  type: {t}\n---\nbody\n")
+    (mem / "dangling.md").symlink_to(mem / "missing.md")  # must not abort the list
+    monkeypatch.setattr(st, "memory_dir", lambda cwd: mem)
+    names = {n for n, _ in st.memory_lessons("/tmp/x")}
+    assert names == {"user-fact", "feedback-fact", "project-fact"}
+
+
+def test_retro_command_cites_context_map():
+    text = (ROOT / "commands" / "retro.md").read_text()
+    assert "${CLAUDE_PLUGIN_ROOT}/references/context-map.md" in text
+    assert ".claude/rules/<name>.md" in text
+    assert "docs/decisions.md" in text
