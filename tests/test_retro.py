@@ -153,7 +153,6 @@ def test_memory_lessons_types(env, monkeypatch, tmp_path):
     monkeypatch.setattr(st, "memory_dir", lambda cwd: mem)
     names = {n for n, _ in st.memory_lessons("/tmp/x")}
     assert names == {"user-fact", "feedback-fact", "project-fact"}
-    assert "dangling" not in names
 
 
 def test_memory_lookups_survive_an_unreadable_memory_dir(env, monkeypatch):
@@ -165,6 +164,19 @@ def test_memory_lookups_survive_an_unreadable_memory_dir(env, monkeypatch):
 
     monkeypatch.setattr(st, "memory_dir", lambda cwd: Denied())
     assert st.memory_lessons("/tmp/x") == []
+    assert st.memory_path_for("/tmp/x", "anything") is None
+
+
+def test_memory_path_for_survives_an_untraversable_memory_dir(env, monkeypatch, tmp_path):
+    st = load("_store")
+    mem = tmp_path / "mem"
+    mem.mkdir()
+
+    def denied(self, *a, **k):
+        raise PermissionError(13, "Permission denied")  # pre-3.12 exists() re-raises EACCES
+
+    monkeypatch.setattr(st, "memory_dir", lambda cwd: mem)
+    monkeypatch.setattr(type(mem), "exists", denied)
     assert st.memory_path_for("/tmp/x", "anything") is None
 
 

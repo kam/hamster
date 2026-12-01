@@ -70,7 +70,7 @@ def navigator_get(slug):
 
 
 def _mtime(p):
-    """File mtime, or -1 for an entry that cannot be stat'ed."""
+    """File mtime, or -1 for an entry that cannot be stat'ed (`_newest_md` drops it)."""
     try:
         return p.stat().st_mtime
     except OSError:
@@ -146,9 +146,13 @@ def memory_path_for(cwd, name):
     if not _is_dir(mem):
         return None
     direct = mem / f"{name}.md"
-    if direct.exists():
-        return direct
-    for p in mem.glob("*.md"):
+    try:
+        if direct.exists():
+            return direct
+        candidates = list(mem.glob("*.md"))
+    except OSError:  # readable but not traversable: EACCES before 3.12
+        return None
+    for p in candidates:
         try:
             head = p.read_text(encoding="utf-8", errors="replace")[:400]
         except OSError:
