@@ -70,26 +70,36 @@ def navigator_get(slug):
 
 
 def _mtime(p):
-    """File mtime, or -1 for an entry that cannot be stat'ed (sorts it last)."""
+    """File mtime, or -1 for an entry that cannot be stat'ed (`_newest_md` drops it)."""
     try:
         return p.stat().st_mtime
     except OSError:
         return -1
 
 
-def _newest_md(d):
-    """`*.md` files in `d`, newest first; [] when `d` cannot be listed."""
+def _is_dir(p):
+    """`p.is_dir()`, False on any OSError (before 3.14 EACCES re-raises)."""
     try:
-        return sorted(d.glob("*.md"), key=_mtime, reverse=True)
+        return p.is_dir()
+    except OSError:
+        return False
+
+
+def _newest_md(d):
+    """`*.md` files in `d`, newest first, skipping any that cannot be stat'ed
+    (a dangling symlink); [] when `d` cannot be listed."""
+    try:
+        stamped = [(_mtime(p), p) for p in d.glob("*.md")]
     except OSError:
         return []
+    return [p for m, p in sorted(stamped, key=lambda e: e[0], reverse=True) if m >= 0]
 
 
 def memory_lessons(cwd, types=MEMORY_TYPES, limit=MAX_EXISTING):
     """[(name, description)] for auto-memory files of the given types, newest first."""
     mem = memory_dir(cwd)
     out = []
-    if not mem.is_dir():
+    if not _is_dir(mem):
         return out
     for p in _newest_md(mem):
         if p.name == "MEMORY.md":
@@ -133,12 +143,16 @@ def existing_lessons(cwd, query=None, project=None, root=None):
 def memory_path_for(cwd, name):
     """Path of the auto-memory file whose `name:` or stem equals `name`, or None."""
     mem = memory_dir(cwd)
-    if not mem.is_dir():
+    if not _is_dir(mem):
         return None
     direct = mem / f"{name}.md"
-    if direct.exists():
-        return direct
-    for p in mem.glob("*.md"):
+    try:
+        if direct.exists():
+            return direct
+        candidates = list(mem.glob("*.md"))
+    except OSError:  # readable but not traversable: EACCES before 3.12
+        return None
+    for p in candidates:
         try:
             head = p.read_text(encoding="utf-8", errors="replace")[:400]
         except OSError:

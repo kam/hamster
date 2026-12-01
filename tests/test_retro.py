@@ -111,11 +111,20 @@ def test_existing_lessons_lists_docs_solutions(env, tmp_path):
         f.write_text("x")
         os.utime(f, (1_700_000_000 + i, 1_700_000_000 + i))
     (sol / "notes.txt").write_text("not a lesson")
-    (sol / "dangling.md").symlink_to(sol / "missing.md")  # unstat-able: sorts last, never raises
+    (sol / "dangling.md").symlink_to(sol / "missing.md")  # unstat-able: dropped, never raises
     labels = [n for n, _ in st.existing_lessons(str(tmp_path / "elsewhere"), root=str(repo))]
     assert labels == [f"docs/solutions/2026-11-topic-{i}.md" for i in range(7, 1, -1)]
     assert [n for n, _ in st.existing_lessons(str(repo))] == labels  # root defaults to cwd
     assert st.existing_lessons(str(tmp_path / "elsewhere")) == []
+
+
+def test_docs_solutions_drops_dangling_under_the_limit(env, tmp_path):
+    st = load("_store")
+    sol = tmp_path / "docs" / "solutions"
+    sol.mkdir(parents=True)
+    (sol / "2026-11-real.md").write_text("x")
+    (sol / "dangling.md").symlink_to(sol / "missing.md")
+    assert st.docs_solutions_lessons(str(tmp_path)) == [("docs/solutions/2026-11-real.md", "")]
 
 
 def test_retro_reason_lists_docs_solutions_from_repo_root(env, tmp_path):
@@ -144,6 +153,31 @@ def test_memory_lessons_types(env, monkeypatch, tmp_path):
     monkeypatch.setattr(st, "memory_dir", lambda cwd: mem)
     names = {n for n, _ in st.memory_lessons("/tmp/x")}
     assert names == {"user-fact", "feedback-fact", "project-fact"}
+
+
+def test_memory_lookups_survive_an_unreadable_memory_dir(env, monkeypatch):
+    st = load("_store")
+
+    class Denied:
+        def is_dir(self):
+            raise PermissionError(13, "Permission denied")  # pre-3.14 is_dir re-raises EACCES
+
+    monkeypatch.setattr(st, "memory_dir", lambda cwd: Denied())
+    assert st.memory_lessons("/tmp/x") == []
+    assert st.memory_path_for("/tmp/x", "anything") is None
+
+
+def test_memory_path_for_survives_an_untraversable_memory_dir(env, monkeypatch, tmp_path):
+    st = load("_store")
+    mem = tmp_path / "mem"
+    mem.mkdir()
+
+    def denied(self, *a, **k):
+        raise PermissionError(13, "Permission denied")  # pre-3.12 exists() re-raises EACCES
+
+    monkeypatch.setattr(st, "memory_dir", lambda cwd: mem)
+    monkeypatch.setattr(type(mem), "exists", denied)
+    assert st.memory_path_for("/tmp/x", "anything") is None
 
 
 def test_retro_command_cites_context_map():
