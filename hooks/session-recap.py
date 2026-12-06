@@ -6,8 +6,10 @@ same session). The previous session is the newest other `*.jsonl` beside this
 session's transcript whose records ran inside the same repo. The recap lists
 the last prompts, files edited, commits in that session's time window, and
 the opening of the last assistant reply — parsed, never summarised by a model.
-Headless (`sdk-cli`) sessions are skipped. Selection is by mtime, so a second
-interactive session live in the same repo can be the one recapped.
+Headless (`sdk-cli`) sessions are skipped. A session a handoff already covers
+gets no recap, since it would repeat the handoff (`covered_by_handoff`).
+Selection is by mtime, so a second interactive session live in the same repo
+can be the one recapped.
 
 Output is one JSON object: `systemMessage` shows the recap to the user,
 `hookSpecificOutput.additionalContext` gives it to the model behind a banner
@@ -27,7 +29,15 @@ from pathlib import Path
 
 try:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from _common import clip, env_int, git, repo_context
+    from _common import (
+        HANDOFF_DIR,
+        clip,
+        env_int,
+        git,
+        handoff_candidates,
+        handoffs_to_load,
+        repo_context,
+    )
     from _transcript import edited_paths, is_tool_result, records, text_of, user_prompt
 except Exception:  # a broken helper must never block a session
     sys.exit(0)
@@ -135,8 +145,8 @@ def _note_meta(s, rec):
 
 def read_session(path):
     """One pass over a transcript's main-thread records (sidechains skipped)."""
-    s = {"first": None, "last": None, "branch": None, "cwds": set(), "entrypoints": set(),
-         "prompts": [], "files": [], "reply": ""}  # fmt: skip
+    s = {"first": None, "last": None, "last_prompt": None, "branch": None, "cwds": set(),
+         "entrypoints": set(), "prompts": [], "files": [], "reply": ""}  # fmt: skip
     for rec in records(path):
         kind = rec.get("type")
         if rec.get("isSidechain") or kind not in ("user", "assistant"):
@@ -147,6 +157,7 @@ def read_session(path):
             t = typed_prompt(rec, content)
             if t:
                 s["prompts"].append(t)
+                s["last_prompt"] = rec.get("timestamp")  # unstamped → None → never covered
         else:
             t = text_of(content).strip()
             if t:
@@ -165,6 +176,35 @@ def belongs(s, top, cwd):
     if top:
         return any(inside(c, top) for c in s["cwds"])
     return any(os.path.realpath(c) == os.path.realpath(cwd) for c in s["cwds"])
+
+
+def covered_by_handoff(top, branch, s):
+    """True when a handoff that handoff-load.py loads this session already
+    covers the recapped session, so the recap would only repeat it (the usual
+    `/handoff` then `/clear`). Covered means: the session ran on the current
+    branch, and a loaded `active` handoff was written at or after its last
+    typed prompt, or a loaded auto-snapshot at or after its last record (a
+    snapshot from a mid-turn compaction misses the rest of that turn).
+    File mtime, not `updated:`: the instant of the last write, where the field
+    is hand-set to the minute. Any error counts as not covered."""
+    try:
+        if not top or s["branch"] not in (None, branch):
+            return False
+        cutoff = {
+            "active": parse_ts(s["last_prompt"] or ""),
+            "auto-snapshot": parse_ts(s["last"] or ""),
+        }
+        hdir = Path(top) / HANDOFF_DIR
+        if not cutoff["active"] or not hdir.is_dir():
+            return False
+        mine, _tracked, _other = handoff_candidates(hdir, top, branch)
+        for _stamp, status, p, _text in handoffs_to_load(mine):
+            t = cutoff.get(status)
+            if t and p.stat().st_mtime >= t.timestamp():
+                return True
+    except Exception:
+        return False
+    return False
 
 
 def commits(top, t0, t1, branch):
@@ -244,13 +284,15 @@ def main():
     if not transcript:
         return
     cwd = data.get("cwd") or os.getcwd()
-    top, _branch, _ = repo_context(cwd)
+    top, branch, _ = repo_context(cwd)
     max_age = env_int("HAMSTER_RECAP_MAX_AGE_HOURS", 72) if data["source"] == "startup" else None
 
     for path in previous_transcripts(transcript, data.get("session_id") or "", max_age):
         s = read_session(str(path))
         if not belongs(s, top, cwd):
             continue
+        if covered_by_handoff(top, branch, s):
+            return  # the newest session is covered; an older one is not "the last session"
         lines = recap(path, top, s)
         if not lines:
             continue

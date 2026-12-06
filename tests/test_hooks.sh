@@ -142,6 +142,36 @@ check "startup within age shows recap" '[ -n "$(HAMSTER_RECAP_MAX_AGE_HOURS=9999
 check "startup past max age is silent" '[ -z "$(HAMSTER_RECAP_MAX_AGE_HOURS=1 recap startup)" ]'
 check "resume and compact are silent" '[ -z "$(recap resume)$(recap compact)" ]'
 check "HAMSTER_RECAP=0 is silent" '[ -z "$(HAMSTER_RECAP=0 recap clear)" ]'
+# prev.jsonl: last typed prompt 09:03:40Z, last record 09:05:00Z, branch feature/demo
+H="$T/.claude/handoffs"; mkdir -p "$H"
+at(){ TZ=UTC touch -t "$1" "$2"; }   # UTC [[CC]YY]MMDDhhmm[.SS], portable
+hf(){ printf -- '---\nstatus: %s\nbranch: %s\n%b---\nH\n' "$1" "$2" "${4:-}" > "$H/$3"; }
+hf active feature/demo r.md; at 202601010904.00 "$H/r.md"
+check "active handoff written after last prompt silences recap" '[ -z "$(recap clear)" ]'
+at 202601010903.00 "$H/r.md"
+check "prompts after the handoff keep the recap" 'grep -q "add csv export" <<<"$(recap clear)"'
+hf done feature/demo r.md
+check "done handoff does not silence recap" '[ -n "$(recap clear)" ]'
+hf active other r.md
+check "other-branch handoff does not silence recap" '[ -n "$(recap clear)" ]'
+printf -- '---\nstatus: active\n---\nH\n' > "$H/r.md"
+check "handoff without branch does not silence recap" '[ -n "$(recap clear)" ]'
+hf active feature/demo r.md; git add -f "$H/r.md"; git commit -qm track-handoff
+check "tracked handoff does not silence recap" '[ -n "$(recap clear)" ]'
+git rm -q --cached "$H/r.md"; git commit -qm untrack-handoff; rm "$H/r.md"
+hf auto-snapshot feature/demo s.md; at 202601010904.30 "$H/s.md"
+check "mid-turn auto-snapshot (before last record) keeps the recap" '[ -n "$(recap clear)" ]'
+at 202601010906.00 "$H/s.md"
+check "auto-snapshot after last record silences recap" '[ -z "$(recap clear)" ]'
+rm "$H/s.md"
+hf active feature/demo new.md 'updated: 2026-01-01T10:00\n'; at 202601010900.00 "$H/new.md"
+hf active feature/demo old.md 'updated: 2026-01-01T08:00\n'; at 202601010910.00 "$H/old.md"
+check "a handoff the loader skips does not silence recap" '[ -n "$(recap clear)" ]'
+rm "$H"/*.md
+git checkout -q -b recap-other; hf active recap-other r.md
+check "handoff on a branch the session never ran on keeps the recap" '[ -n "$(recap clear)" ]'
+git checkout -q feature/demo; git branch -q -D recap-other
+rm -rf "$H"
 NOPATH=$(echo '{"cwd":"'"$T"'","source":"clear","transcript_path":""}' | $RECAP)
 check "no transcript_path (pi bridge) is silent" '[ -z "$NOPATH" ]'
 check "garbage stdin fails open" 'echo nope | $RECAP; [ $? -eq 0 ]'

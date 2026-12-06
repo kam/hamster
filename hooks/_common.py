@@ -151,7 +151,7 @@ def frontmatter(text):
 
 def read_handoffs(hdir):
     """Yield (path, text, frontmatter) for every *.md in hdir that has a
-    `status:` and `branch:`. Unreadable files are skipped. Both hooks select
+    `status:` and `branch:`. Unreadable files are skipped. Every hook selects
     candidates through this one function so they agree on what counts."""
     for p in sorted(hdir.glob("*.md")):
         try:
@@ -161,6 +161,43 @@ def read_handoffs(hdir):
         fm = frontmatter(text)
         if fm.get("status") and fm.get("branch"):
             yield p, text, fm
+
+
+LOADABLE = ("active", "auto-snapshot")
+
+
+def handoff_candidates(hdir, top, branch):
+    """(mine, tracked, other_branches): loadable files for this branch as
+    (stamp, status, path, text), tracked ones refused (relative paths), and
+    branch names seen elsewhere."""
+    mine, tracked, other_branches = [], [], set()
+    for p, text, fm in read_handoffs(hdir):
+        if fm["status"] not in LOADABLE:
+            continue
+        if fm["branch"] != branch:
+            other_branches.add(fm["branch"])
+            continue
+        if is_tracked(p, top):
+            tracked.append(os.path.relpath(p, top))
+            continue
+        mine.append((file_stamp(p, fm), fm["status"], p, text))
+    return mine, tracked, other_branches
+
+
+def handoffs_to_load(mine):
+    """The candidates handoff-load.py prints, in print order: the newest by
+    stamp; when that is an auto-snapshot and an `active` handoff exists, the
+    newest active one first, then the snapshot as the delta. The recap hook
+    reads the same list, so both hooks agree on what was loaded."""
+    if not mine:
+        return []
+    mine = sorted(mine, key=lambda c: c[0], reverse=True)
+    newest = mine[0]
+    if newest[1] == "auto-snapshot":
+        manual = next((c for c in mine if c[1] == "active"), None)
+        if manual:
+            return [manual, newest]
+    return [newest]
 
 
 def parse_stamp(value):
