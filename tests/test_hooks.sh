@@ -142,6 +142,17 @@ check "startup within age shows recap" '[ -n "$(HAMSTER_RECAP_MAX_AGE_HOURS=9999
 check "startup past max age is silent" '[ -z "$(HAMSTER_RECAP_MAX_AGE_HOURS=1 recap startup)" ]'
 check "resume and compact are silent" '[ -z "$(recap resume)$(recap compact)" ]'
 check "HAMSTER_RECAP=0 is silent" '[ -z "$(HAMSTER_RECAP=0 recap clear)" ]'
+H="$T/.claude/handoffs"; mkdir -p "$H"
+printf -- '---\nstatus: active\nbranch: feature/demo\n---\nH\n' > "$H/r.md"
+touch -d 2026-01-01T09:04:00Z "$H/r.md"
+check "handoff written after last prompt silences recap" '[ -z "$(recap clear)" ]'
+touch -d 2026-01-01T09:03:00Z "$H/r.md"
+check "prompts after the handoff keep the recap" 'grep -q "add csv export" <<<"$(recap clear)"'
+printf -- '---\nstatus: done\nbranch: feature/demo\n---\nH\n' > "$H/r.md"
+check "done handoff does not silence recap" '[ -n "$(recap clear)" ]'
+printf -- '---\nstatus: active\nbranch: other\n---\nH\n' > "$H/r.md"
+check "other-branch handoff does not silence recap" '[ -n "$(recap clear)" ]'
+rm -rf "$H"
 NOPATH=$(echo '{"cwd":"'"$T"'","source":"clear","transcript_path":""}' | $RECAP)
 check "no transcript_path (pi bridge) is silent" '[ -z "$NOPATH" ]'
 check "garbage stdin fails open" 'echo nope | $RECAP; [ $? -eq 0 ]'
