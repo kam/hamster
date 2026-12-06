@@ -7,8 +7,9 @@ session's transcript whose records ran inside the same repo. The recap lists
 the last prompts, files edited, commits in that session's time window, and
 the opening of the last assistant reply — parsed, never summarised by a model.
 Headless (`sdk-cli`) sessions are skipped. A session a handoff already covers
-gets no recap, since it would repeat the handoff (`covered_by_handoff`). Selection is by mtime, so a second
-interactive session live in the same repo can be the one recapped.
+gets no recap, since it would repeat the handoff (`covered_by_handoff`).
+Selection is by mtime, so a second interactive session live in the same repo
+can be the one recapped.
 
 Output is one JSON object: `systemMessage` shows the recap to the user,
 `hookSpecificOutput.additionalContext` gives it to the model behind a banner
@@ -189,7 +190,10 @@ def covered_by_handoff(top, branch, s):
     try:
         if not top or s["branch"] not in (None, branch):
             return False
-        cutoff = {"active": parse_ts(s["last_prompt"] or ""), "auto-snapshot": parse_ts(s["last"] or "")}
+        cutoff = {
+            "active": parse_ts(s["last_prompt"] or ""),
+            "auto-snapshot": parse_ts(s["last"] or ""),
+        }
         hdir = Path(top) / HANDOFF_DIR
         if not cutoff["active"] or not hdir.is_dir():
             return False
