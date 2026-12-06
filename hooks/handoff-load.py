@@ -25,18 +25,9 @@ from pathlib import Path
 
 try:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from _common import (
-        HANDOFF_DIR,
-        env_int,
-        file_stamp,
-        is_tracked,
-        read_handoffs,
-        repo_context,
-    )
+    from _common import HANDOFF_DIR, env_int, handoff_candidates, handoffs_to_load, repo_context
 except Exception:  # a broken helper must never block a session or a compaction
     sys.exit(0)
-
-LOADABLE = ("active", "auto-snapshot")
 
 BANNER = (
     "=== HANDOFF LOADED (session source: {source}) ===\n"
@@ -62,23 +53,6 @@ def emit(path, text, top, source, budget, label):
     return len(text)
 
 
-def candidates(hdir, top, branch):
-    """(mine, tracked, other_branches): loadable files for this branch,
-    tracked ones refused, and branch names seen elsewhere."""
-    mine, tracked, other_branches = [], [], set()
-    for p, text, fm in read_handoffs(hdir):
-        if fm["status"] not in LOADABLE:
-            continue
-        if fm["branch"] != branch:
-            other_branches.add(fm["branch"])
-            continue
-        if is_tracked(p, top):
-            tracked.append(os.path.relpath(p, top))
-            continue
-        mine.append((file_stamp(p, fm), fm["status"], p, text))
-    return mine, tracked, other_branches
-
-
 def main():
     try:
         data = json.load(sys.stdin)
@@ -95,7 +69,7 @@ def main():
     if not hdir.is_dir():
         return
 
-    mine, tracked, other_branches = candidates(hdir, top, branch)
+    mine, tracked, other_branches = handoff_candidates(hdir, top, branch)
 
     if tracked:
         print(
@@ -111,22 +85,22 @@ def main():
             )
         return
 
-    mine.sort(key=lambda c: c[0], reverse=True)
-    newest_stamp, newest_status, newest, newest_text = mine[0]
+    load = handoffs_to_load(mine)
+    if len(load) == 2:
+        manual, (newest_stamp, _status, newest, newest_text) = load
+        used = emit(manual[2], manual[3], top, source, cap, "reviewed handoff")
+        emit(
+            newest,
+            newest_text,
+            top,
+            source,
+            max(cap - used, 2000),
+            f"auto-snapshot written later ({newest_stamp:%Y-%m-%d %H:%M}) — "
+            "hook-written delta since the handoff, not reviewed",
+        )
+        return
+    _stamp, newest_status, newest, newest_text = load[0]
     if newest_status == "auto-snapshot":
-        manual = next((c for c in mine if c[1] == "active"), None)
-        if manual:
-            used = emit(manual[2], manual[3], top, source, cap, "reviewed handoff")
-            emit(
-                newest,
-                newest_text,
-                top,
-                source,
-                max(cap - used, 2000),
-                f"auto-snapshot written later ({newest_stamp:%Y-%m-%d %H:%M}) — "
-                "hook-written delta since the handoff, not reviewed",
-            )
-            return
         emit(
             newest,
             newest_text,
