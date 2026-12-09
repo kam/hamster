@@ -19,8 +19,11 @@ def env(tmp_path, monkeypatch):
     return tmp_path
 
 
-def guard(tool, tool_input, cwd="/tmp"):
-    payload = json.dumps({"tool_name": tool, "tool_input": tool_input, "cwd": cwd})
+def guard(tool, tool_input, cwd="/tmp", mode=None):
+    data = {"tool_name": tool, "tool_input": tool_input, "cwd": cwd}
+    if mode:
+        data["permission_mode"] = mode
+    payload = json.dumps(data)
     return subprocess.run(
         [sys.executable, str(GUARD)], input=payload, capture_output=True, text=True, env=os.environ
     )
@@ -478,6 +481,58 @@ def test_rewrite_emits_updated_input(env):
     assert 'ran command: grep -r --include="*.md" foo .' in out["additionalContext"]
     fires = json.loads((env / "state" / "rule-fires.json").read_text())
     assert fires["quote-glob"]["count"] == 1
+
+
+def test_rewrite_blocks_under_auto_with_the_command_to_run(env):
+    _install(env, _rewrite_rule())
+    r = guard("Bash", {"command": "grep -r --include=*.md foo .", "description": "d"}, mode="auto")
+    assert r.returncode == 2 and r.stdout == ""
+    assert "hamster blocked [quote-glob]: quoted the glob" in r.stderr
+    prescribed = r.stderr.split("with command:\n", 1)[1].rstrip("\n")
+    assert prescribed == 'grep -r --include="*.md" foo .'
+    # the prescribed command clears the guard under auto
+    r = guard("Bash", {"command": prescribed, "description": "d"}, mode="auto")
+    assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
+    # other modes keep the rewrite
+    for mode in ("default", "acceptEdits", "plan", None):
+        r = guard("Bash", {"command": "grep -r --include=*.md foo ."}, mode=mode)
+        assert "updatedInput" in json.loads(r.stdout)["hookSpecificOutput"], mode
+
+
+@pytest.mark.parametrize("cmd", [
+    "grep -rn --include=*.md 'cursor' content/",
+    "rg -g *.md foo",
+    "navigator update task/foo --status doing",
+    "ls | navigator update task/foo --status done",
+])
+def test_default_rewrite_rules_prescribe_a_passing_command_under_auto(env, cmd):
+    """The live rewrite rules (user rules under ~/.claude, vendored here as
+    fixtures) emit no `updatedInput` under auto, and each prescription re-runs
+    clean."""
+    for src in sorted((ROOT / "tests" / "fixtures" / "rewrite-rules").glob("*.json")):
+        _install(env, json.loads(src.read_text()))
+    r = guard("Bash", {"command": cmd}, mode="auto")
+    assert r.returncode == 2 and "updatedInput" not in r.stdout, r.stdout
+    prescribed = r.stderr.split("with command:\n", 1)[1].rstrip("\n")
+    again = guard("Bash", {"command": prescribed}, mode="auto")
+    assert again.returncode == 0 and "updatedInput" not in again.stdout, again.stderr
+
+
+def test_auto_block_keeps_warns_and_marks_several_fields(env):
+    _install(env, _rewrite_rule())
+    _install(env, _rewrite_rule(
+        id="desc", field="description", pattern=r"^(list)$", replace=r"\1 files", message="desc",
+        tests=[{"input": "list", "expect": "rewrite", "output": "list files"},
+               {"input": "other", "expect": "pass"}]))
+    _install(env, {
+        "id": "warn-foo", "tool": "Bash", "field": "command", "pattern": r"\bfoo\b", "action": "warn",
+        "message": "foo noted", "tests": [{"input": "foo", "expect": "block"}, {"input": "x", "expect": "pass"}],
+    })
+    r = guard("Bash", {"command": "grep -r --include=*.md foo .", "description": "list"}, mode="auto")
+    assert r.returncode == 2 and r.stdout == ""
+    assert "hamster warn [warn-foo]: foo noted" in r.stderr
+    body = json.loads(r.stderr.split("with fields:\n", 1)[1])
+    assert body == {"command": 'grep -r --include="*.md" foo .', "description": "list files"}
 
 
 def test_rewrite_pass_is_silent(env):

@@ -1,0 +1,123 @@
+{
+  "id": "unquoted-include-glob",
+  "tool": "Bash",
+  "field": "command",
+  "pattern": "((?:^|\\s)--(?:include|exclude|exclude-dir|glob)[=\\s]|(?:^|[;&|(]\\s*)rg\\s[^;&|\\n]*?-g\\s)(?!['\\\"])([^\\s'\\\"\\\\{}$]*[*?\\[][^\\s'\\\"\\\\{}$]*)(?=\\s|$)",
+  "action": "rewrite",
+  "replace": "\\1\"\\2\"",
+  "message": "zsh globs an unquoted `--include=*.md` and aborts with `no matches found`; write --include=\"*.md\" (hamster quotes it when it can).",
+  "source": "text",
+  "keep": false,
+  "tests": [
+    {
+      "input": "grep -rn --include=*.md 'cursor' content/",
+      "expect": "rewrite",
+      "output": "grep -rn --include=\"*.md\" 'cursor' content/"
+    },
+    {
+      "input": "grep -r --exclude=*.min.js foo .",
+      "expect": "rewrite",
+      "output": "grep -r --exclude=\"*.min.js\" foo ."
+    },
+    {
+      "input": "grep -r --exclude-dir=node_* foo .",
+      "expect": "rewrite",
+      "output": "grep -r --exclude-dir=\"node_*\" foo ."
+    },
+    {
+      "input": "rg --glob=*.njk foo src",
+      "expect": "rewrite",
+      "output": "rg --glob=\"*.njk\" foo src"
+    },
+    {
+      "input": "grep -rn --include=*.md --include=*.rb foo .",
+      "expect": "rewrite",
+      "output": "grep -rn --include=\"*.md\" --include=\"*.rb\" foo ."
+    },
+    {
+      "input": "grep -rn --include=[a-z]*.md foo .",
+      "expect": "rewrite",
+      "output": "grep -rn --include=\"[a-z]*.md\" foo ."
+    },
+    {
+      "input": "grep -rln --include=*.{md,njk} foo .",
+      "expect": "pass"
+    },
+    {
+      "input": "grep -rn --include=$EXT* foo .",
+      "expect": "pass"
+    },
+    {
+      "input": "grep -rn --include='*.md' 'cursor' content/",
+      "expect": "pass"
+    },
+    {
+      "input": "grep -rn --include=\"*.md\" 'cursor' content/",
+      "expect": "pass"
+    },
+    {
+      "input": "grep -rn --include=\\*.md cursor content/",
+      "expect": "pass"
+    },
+    {
+      "input": "grep -r --exclude-dir=node_modules foo .",
+      "expect": "pass"
+    },
+    {
+      "input": "rg -g '*.md' foo",
+      "expect": "pass"
+    },
+    {
+      "input": "find content -name '*.md'",
+      "expect": "pass"
+    },
+    {
+      "input": "git log --include-untracked",
+      "expect": "pass"
+    },
+    {
+      "input": "grep -rn --include *.md foo .",
+      "expect": "rewrite",
+      "output": "grep -rn --include \"*.md\" foo ."
+    },
+    {
+      "input": "rg -g *.md foo",
+      "expect": "rewrite",
+      "output": "rg -g \"*.md\" foo"
+    },
+    {
+      "input": "echo \"a --include=*;id; b\"",
+      "expect": "pass"
+    },
+    {
+      "input": "git commit -m \"docs: use --include=*.md here\"",
+      "expect": "block"
+    },
+    {
+      "input": "printf %s 'grep --include=*.md x' > notes.txt",
+      "expect": "pass"
+    },
+    {
+      "input": "bash -c \"grep -r --include=*.md x .\"",
+      "expect": "block"
+    },
+    {
+      "input": "tar -g snap.db -cf a.tar dir",
+      "expect": "pass"
+    },
+    {
+      "input": "gcc -g *.c -o a",
+      "expect": "pass"
+    },
+    {
+      "input": "ls | rg -g *.md foo",
+      "expect": "rewrite",
+      "output": "ls | rg -g \"*.md\" foo"
+    }
+  ],
+  "created": "2026-10-15",
+  "history": [
+    "2026-10-18: block → rewrite (162 blocks); brace shapes moved to unquoted-include-brace",
+    "2026-10-18 r1: also `--include *.md` and `rg -g *.md`; quoted shapes never rewritten"
+  ]
+}
