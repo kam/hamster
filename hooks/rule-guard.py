@@ -10,6 +10,10 @@
             the same call wins and no rewrite is emitted; a rewrite that
             would land inside quoted text blocks instead; the rewritten
             call is run through the block rules again before it is emitted.
+            Under `permission_mode == "auto"` a rewrite blocks instead
+            (exit 2, the rewritten field on stderr to re-issue): an
+            `updatedInput` lands after the classifier review and voids its
+            verdict (433 "no verdict" re-issues in 10 days to 2026-12-04).
 `warn`    → message on stdout, call proceeds; folded into the JSON when a
             rewrite is emitted (stdout must then be JSON alone).
 Another PreToolUse hook may rewrite the same call (RTK's `rtk hook claude`
@@ -88,6 +92,20 @@ def main():
         for line in notes:
             print(line)
         return
+    if data.get("permission_mode") == "auto":
+        # An `updatedInput` lands after the auto-mode classifier's review and
+        # voids its verdict ("no verdict", the whole batch re-issued). Block
+        # with the rewritten field instead; re-issuing it is one call.
+        again = [r for r, a in evaluate(rules, tool, updated, ctx) if a == "rewrite"]
+        for r in rewrites:
+            print(f"hamster blocked [{r['id']}]: {r['message']}", file=sys.stderr)
+        if again:
+            print("Not rewritten under auto mode; fix it by hand.", file=sys.stderr)
+        else:
+            for field in dict.fromkeys(changed):
+                print(f"Auto mode: hamster does not rewrite calls. Run instead, "
+                      f"with {field}:\n{updated[field]}", file=sys.stderr)
+        sys.exit(2)
     for field in dict.fromkeys(changed):
         notes.append(f"ran {field}: {updated[field]}")
     print(json.dumps({"hookSpecificOutput": {
