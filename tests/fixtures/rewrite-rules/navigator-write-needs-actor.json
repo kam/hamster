@@ -1,0 +1,162 @@
+{
+  "id": "navigator-write-needs-actor",
+  "tool": "Bash",
+  "field": "command",
+  "pattern": "(^|[;&|(\\n]\\s*|\\$\\(\\s*)navigator\\s+(insert|update|delete)\\b(?!(?:'[^']*'|\\\"(?:[^\\\"\\\\]|\\\\.)*\\\"|\\\\\\n|[^;&|\\n'\\\"])*--actor)",
+  "action": "rewrite",
+  "replace": "\\1navigator \\2 --actor agent:claude-code",
+  "message": "navigator insert/update/delete need --actor agent:claude-code; write it after the verb (hamster inserts it when it can).",
+  "source": "text",
+  "keep": false,
+  "flags": "q",
+  "tests": [
+    {
+      "input": "navigator update task/foo --status doing",
+      "expect": "rewrite",
+      "output": "navigator update --actor agent:claude-code task/foo --status doing"
+    },
+    {
+      "input": "git checkout -b fix/x && navigator update task/foo --status doing --set \"branch=fix/x\"",
+      "expect": "rewrite",
+      "output": "git checkout -b fix/x && navigator update --actor agent:claude-code task/foo --status doing --set \"branch=fix/x\""
+    },
+    {
+      "input": "printf 'body' | navigator insert --type solutions --title T --body -",
+      "expect": "rewrite",
+      "output": "printf 'body' | navigator insert --actor agent:claude-code --type solutions --title T --body -"
+    },
+    {
+      "input": "navigator delete task/foo",
+      "expect": "rewrite",
+      "output": "navigator delete --actor agent:claude-code task/foo"
+    },
+    {
+      "input": "navigator update task/foo --set \"note=a; b\"; echo --actor",
+      "expect": "rewrite",
+      "output": "navigator update --actor agent:claude-code task/foo --set \"note=a; b\"; echo --actor"
+    },
+    {
+      "input": "navigator update task/foo --set \"note=--actor inside quotes\"",
+      "expect": "rewrite",
+      "output": "navigator update --actor agent:claude-code task/foo --set \"note=--actor inside quotes\""
+    },
+    {
+      "input": "echo $(navigator update task/foo --status done)",
+      "expect": "rewrite",
+      "output": "echo $(navigator update --actor agent:claude-code task/foo --status done)"
+    },
+    {
+      "input": "( navigator delete task/foo )",
+      "expect": "rewrite",
+      "output": "( navigator delete --actor agent:claude-code task/foo )"
+    },
+    {
+      "input": "ls | navigator update task/foo --status done",
+      "expect": "rewrite",
+      "output": "ls | navigator update --actor agent:claude-code task/foo --status done"
+    },
+    {
+      "input": "echo \"$(navigator update task/foo --status done)\"",
+      "expect": "block"
+    },
+    {
+      "input": "navigator update task/a --status done; navigator update task/b --status done",
+      "expect": "rewrite",
+      "output": "navigator update --actor agent:claude-code task/a --status done; navigator update --actor agent:claude-code task/b --status done"
+    },
+    {
+      "input": "navigator update --help",
+      "expect": "rewrite",
+      "output": "navigator update --actor agent:claude-code --help"
+    },
+    {
+      "input": "navigator update task/foo --actor claude --status done",
+      "expect": "pass"
+    },
+    {
+      "input": "navigator update spec/x --status shipped --actor claude && git branch -d fix/x",
+      "expect": "pass"
+    },
+    {
+      "input": "printf 'body' | navigator insert --type sessions --title T --body - --actor agent:claude-code",
+      "expect": "pass"
+    },
+    {
+      "input": "navigator update task/foo --set \"note=a; b | c & d\" --actor agent:claude-code",
+      "expect": "pass"
+    },
+    {
+      "input": "navigator update task/foo --set 'note=a; b' --set \"x=say \\\"hi; there\\\"\" --actor claude",
+      "expect": "pass"
+    },
+    {
+      "input": "navigator get task/foo",
+      "expect": "pass"
+    },
+    {
+      "input": "navigator search --type task --project project/x --status todo --json | jq -r '.[].slug'",
+      "expect": "pass"
+    },
+    {
+      "input": "navigator related task/foo",
+      "expect": "pass"
+    },
+    {
+      "input": "navigator status",
+      "expect": "pass"
+    },
+    {
+      "input": "navigator help update",
+      "expect": "pass"
+    },
+    {
+      "input": "grep -ohE 'navigator update spec/x' notes.txt",
+      "expect": "pass"
+    },
+    {
+      "input": "python3 -c \"print('navigator insert --type task')\"",
+      "expect": "pass"
+    },
+    {
+      "input": "grep -E 'foo|navigator update' notes.txt",
+      "expect": "pass"
+    },
+    {
+      "input": "grep -E \"foo|navigator delete task/x\" notes.txt",
+      "expect": "pass"
+    },
+    {
+      "input": "cat > notes.md <<'EOF'\nnavigator update task/foo --status done\nEOF",
+      "expect": "pass"
+    },
+    {
+      "input": "navigator update task/foo \\\n  --status done \\\n  --actor claude",
+      "expect": "pass"
+    },
+    {
+      "input": "navigator update task/foo \\\n  --status done",
+      "expect": "rewrite",
+      "output": "navigator update --actor agent:claude-code task/foo \\\n  --status done"
+    },
+    {
+      "input": "navigator insert --type task --title T \\\n  --tags be \\\n  --body x --actor agent:claude-code",
+      "expect": "pass"
+    },
+    {
+      "input": "git commit -m \"note; navigator update task/x\"",
+      "expect": "block"
+    },
+    {
+      "input": "echo 'navigator update task/x'",
+      "expect": "pass"
+    }
+  ],
+  "created": "2026-09-29",
+  "history": [
+    "2026-10-13: anchored to command position — a read-only grep whose pattern named the verb was blocked (dev-lead 0.17.0 audit)",
+    "2026-10-13: flags q — a verb after a `|` inside a quoted grep pattern was blocked (dev-lead guard-residuals)",
+    "2026-10-16: a backslash-newline continuation counts as part of the command — a multi-line insert carrying --actor on a later line was blocked (verity-gate live re-import decomposition)",
+    "2026-10-18: block → rewrite (76 blocks): --actor agent:claude-code inserted after the verb; `navigator update --help` was blocked too",
+    "2026-10-18 r1: backslash continuation does not end the --actor scan; a verb inside a quoted string blocks (git) or is data (echo)"
+  ]
+}

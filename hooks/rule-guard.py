@@ -97,14 +97,21 @@ def main():
         # voids its verdict ("no verdict", the whole batch re-issued). Block
         # with the rewritten field instead; re-issuing it is one call.
         again = [r for r, a in evaluate(rules, tool, updated, ctx) if a == "rewrite"]
+        for line in notes:
+            if line.startswith("hamster warn"):
+                print(line, file=sys.stderr)
         for r in rewrites:
             print(f"hamster blocked [{r['id']}]: {r['message']}", file=sys.stderr)
+        fields = list(dict.fromkeys(changed))
         if again:
             print("Not rewritten under auto mode; fix it by hand.", file=sys.stderr)
+        elif len(fields) == 1:
+            print(f"Auto mode: hamster does not rewrite calls. Run instead, "
+                  f"with {fields[0]}:\n{updated[fields[0]]}", file=sys.stderr)
         else:
-            for field in dict.fromkeys(changed):
-                print(f"Auto mode: hamster does not rewrite calls. Run instead, "
-                      f"with {field}:\n{updated[field]}", file=sys.stderr)
+            # several fields: one JSON object, so each value's end is unambiguous
+            print("Auto mode: hamster does not rewrite calls. Run instead, with fields:\n"
+                  + json.dumps({f: updated[f] for f in fields}), file=sys.stderr)
         sys.exit(2)
     for field in dict.fromkeys(changed):
         notes.append(f"ran {field}: {updated[field]}")

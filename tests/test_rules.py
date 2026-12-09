@@ -506,20 +506,33 @@ def test_rewrite_blocks_under_auto_with_the_command_to_run(env):
     "ls | navigator update task/foo --status done",
 ])
 def test_default_rewrite_rules_prescribe_a_passing_command_under_auto(env, cmd):
-    """No default or user rewrite rule emits `updatedInput` under auto, and each
-    prescription re-runs clean (the shipped rules live under ~/.claude, so they
-    are installed into the test state from there when present)."""
-    home = Path.home() / ".claude" / "hamster" / "rules"
-    srcs = [home / f"{rid}.json" for rid in ("unquoted-include-glob", "navigator-write-needs-actor")]
-    if not all(s.exists() for s in srcs):
-        pytest.skip("user rewrite rules not installed")
-    for src in srcs:
+    """The live rewrite rules (user rules under ~/.claude, vendored here as
+    fixtures) emit no `updatedInput` under auto, and each prescription re-runs
+    clean."""
+    for src in sorted((ROOT / "tests" / "fixtures" / "rewrite-rules").glob("*.json")):
         _install(env, json.loads(src.read_text()))
     r = guard("Bash", {"command": cmd}, mode="auto")
     assert r.returncode == 2 and "updatedInput" not in r.stdout, r.stdout
     prescribed = r.stderr.split("with command:\n", 1)[1].rstrip("\n")
     again = guard("Bash", {"command": prescribed}, mode="auto")
     assert again.returncode == 0 and "updatedInput" not in again.stdout, again.stderr
+
+
+def test_auto_block_keeps_warns_and_marks_several_fields(env):
+    _install(env, _rewrite_rule())
+    _install(env, _rewrite_rule(
+        id="desc", field="description", pattern=r"^(list)$", replace=r"\1 files", message="desc",
+        tests=[{"input": "list", "expect": "rewrite", "output": "list files"},
+               {"input": "other", "expect": "pass"}]))
+    _install(env, {
+        "id": "warn-foo", "tool": "Bash", "field": "command", "pattern": r"\bfoo\b", "action": "warn",
+        "message": "foo noted", "tests": [{"input": "foo", "expect": "block"}, {"input": "x", "expect": "pass"}],
+    })
+    r = guard("Bash", {"command": "grep -r --include=*.md foo .", "description": "list"}, mode="auto")
+    assert r.returncode == 2 and r.stdout == ""
+    assert "hamster warn [warn-foo]: foo noted" in r.stderr
+    body = json.loads(r.stderr.split("with fields:\n", 1)[1])
+    assert body == {"command": 'grep -r --include="*.md" foo .', "description": "list files"}
 
 
 def test_rewrite_pass_is_silent(env):
