@@ -94,6 +94,38 @@ check "offset-aware stamps compare as instants" 'TZ=Asia/Tokyo load | grep -q "^
 rm .claude/handoffs/*.md
 HANDOFF_LOAD_CAP= load; check "bad env fails open" '[ $? -eq 0 ]'
 
+echo "# loader budget and archive"
+TIDY="python3 $HOOKS/../scripts/handoff-tidy.py"
+BIG=.claude/handoffs/big.md
+{ printf -- '---\nstatus: active\nbranch: feature/demo\nupdated: 2026-03-01T00:00\n---\n# Handoff: big\n\n'
+  printf '## Update 2026-02-01 — OLD-UPDATE\n\nold\n\n## Update 2026-02-20 — NEW-UPDATE\n\nnew\n\n'
+  printf '## Current state\n\n'; for i in $(seq 1 400); do echo "- CURRENT line $i padding padding padding"; done
+  printf '\n```bash\n## not a heading\n```\n\n## Next steps\n\n1. **NEXT-ACTION**\n\n## Audit log\n\n'
+  for i in $(seq 1 15); do echo "- 2026-01-$i AUDIT-$i"; done; } > $BIG
+OUT=$(load)
+check "history: newest Update loads, older does not" 'grep -q NEW-UPDATE <<<"$OUT" && ! grep -q OLD-UPDATE <<<"$OUT"'
+check "audit log never loads" '! grep -q AUDIT- <<<"$OUT"'
+check "oversized section clipped, small one whole" 'grep -q "section clipped" <<<"$OUT" && grep -q NEXT-ACTION <<<"$OUT"'
+check "fenced ## is not a section" 'grep -q "## not a heading" <<<"$OUT" || grep -q "section clipped" <<<"$OUT"'
+check "load stays under budget" '[ ${#OUT} -lt 14000 ]'
+check "no invitation to read the full file" '! grep -qi "read .* for the rest" <<<"$OUT" && grep -q "/handoff compact" <<<"$OUT"'
+$TIDY split $BIG >/dev/null; H=.claude/handoffs/archive/big.history.md
+check "split moves old Update to history" 'grep -q OLD-UPDATE $H && ! grep -q OLD-UPDATE $BIG && grep -q NEW-UPDATE $BIG'
+check "split keeps last 10 audit entries" '[ $(grep -c AUDIT- $BIG) -eq 10 ] && grep -q "AUDIT-1$" $H && ! grep -q "AUDIT-1$" $BIG'
+check "split keeps frontmatter" 'head -1 $BIG | grep -qx -- ---'
+check "split is idempotent" '$TIDY split $BIG | grep -q "nothing to split"'
+printf -- '---\nstatus: done\nbranch: feature/demo\nupdated: 2026-02-01T00:00\n---\nDONE\n' > .claude/handoffs/d.md
+printf -- '---\nstatus: active\nbranch: feature/demo\nupdated: 2026-01-01T00:00\n---\nSTALE\n' > .claude/handoffs/st.md
+printf -- '---\nstatus: active\nbranch: feature/demo\nupdated: 2026-02-27T00:00\n---\nRECENT\n' > .claude/handoffs/rc.md
+printf -- '---\nstatus: active\nbranch: other\nupdated: 2025-01-01T00:00\n---\nOTHERB\n' > .claude/handoffs/ob.md
+OUT=$(load)
+check "done and stale same-branch active archived" '[ -f .claude/handoffs/archive/d.md ] && [ -f .claude/handoffs/archive/st.md ] && grep -q "Archived 2" <<<"$OUT"'
+check "recent sibling active and other branch kept" '[ -f .claude/handoffs/rc.md ] && [ -f .claude/handoffs/ob.md ]'
+printf -- '---\nstatus: done\nbranch: feature/demo\n---\nX\n' > .claude/handoffs/d2.md
+HANDOFF_ARCHIVE=0 load >/dev/null
+check "HANDOFF_ARCHIVE=0 disables" '[ -f .claude/handoffs/d2.md ]'
+rm -rf .claude/handoffs/*
+
 echo "# session recap"
 RECAP="python3 $HOOKS/session-recap.py"
 P="$T/proj"; mkdir -p "$P"

@@ -226,6 +226,72 @@ def file_stamp(path, fm):
     )
 
 
+# --- handoff hygiene ---------------------------------------------------------
+# Sections that are history, not current state. The loader never loads them;
+# `handoff-tidy.py split` moves them to archive/<stem>.history.md.
+HISTORY_HEADING = re.compile(r"^##\s+(Update\b|Audit log\b|History\b|Changelog\b)", re.I)
+ARCHIVE_SUBDIR = "archive"
+AUDIT_KEEP = 10  # audit-log entries kept in the handoff; older ones go to history
+
+
+def split_sections(body):
+    """Split markdown into (preamble, [(heading, text), ...]) at `## ` lines
+    outside fenced code. `text` includes its heading line."""
+    pre, sections, cur, fence = [], [], None, False
+    for line in body.splitlines(keepends=True):
+        if line.lstrip().startswith("```"):
+            fence = not fence
+        if not fence and line.startswith("## "):
+            cur = [line.rstrip("\n"), [line]]
+            sections.append(cur)
+        elif cur is None:
+            pre.append(line)
+        else:
+            cur[1].append(line)
+    return "".join(pre), [(h, "".join(t)) for h, t in sections]
+
+
+def is_history(heading):
+    return bool(HISTORY_HEADING.match(heading))
+
+
+def archive_stale(hdir, branch, stale_days):
+    """Move handoffs that can never load again into hdir/archive/: `done` and
+    `superseded` files, and `active` files on `branch` that are older than
+    the branch's newest active by more than `stale_days`. Returns moved names.
+    Moves, never deletes; the archive is git-excluded with its parent."""
+    moved, actives = [], []
+    for p, _text, fm in read_handoffs(hdir):
+        st = fm["status"]
+        if st in ("done", "superseded"):
+            moved.append(p)
+        elif st == "active" and fm["branch"] == branch:
+            actives.append((file_stamp(p, fm), p))
+    if len(actives) > 1:
+        actives.sort(reverse=True)
+        newest = actives[0][0]
+        cutoff = dt.timedelta(days=stale_days)
+        moved += [p for s, p in actives[1:] if newest - s > cutoff]
+    if not moved:
+        return []
+    adir = hdir / ARCHIVE_SUBDIR
+    out = []
+    try:
+        adir.mkdir(exist_ok=True)
+    except Exception:
+        return []
+    for p in moved:
+        dest = adir / p.name
+        if dest.exists():
+            continue
+        try:
+            p.rename(dest)
+            out.append(p.name)
+        except Exception:
+            pass
+    return out
+
+
 def slug(value):
     return re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip("-")[:80] or "x"
 

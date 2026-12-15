@@ -61,4 +61,5 @@ git checkout <branch> && git status --short
 
 ## Audit log
 
+<!-- One line per entry, newest last. History lives here, never in `## Update` sections. -->
 - <YYYY-MM-DD HH:MM> created — <one line>
