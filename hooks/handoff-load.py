@@ -120,7 +120,7 @@ def emit(path, text, top, source, budget, label):
     if clipped or size > budget:
         print(
             f"\n[hamster] {rel} is {size // 1000} KB; the load budget is "
-            f"{budget // 1000} KB. {note} "
+            f"{budget // 1000} KB. " + (f"{note} " if note else "")
             + (f"Clipped: {'; '.join(clipped)}. " if clipped else "")
             + "Do not read the full file to recover them: run `/handoff compact` "
             "to fold history out of the body."

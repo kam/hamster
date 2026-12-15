@@ -253,12 +253,10 @@ def split_sections(body):
             elif mark[0] == fence[0] and len(mark) >= len(fence) and not line.strip()[len(mark):]:
                 fence = None
         elif fence is None and line.startswith("## "):
-            cur = [line.rstrip("\n"), [line]]
+            cur = [line.rstrip("\n"), []]
             sections.append(cur)
-        elif cur is None:
-            pre.append(line)
-        else:
-            cur[1].append(line)
+        # Every line lands somewhere: pre + sections must round-trip to body.
+        (pre if cur is None else cur[1]).append(line)
     return "".join(pre), [(h, "".join(t)) for h, t in sections]
 
 
@@ -289,9 +287,18 @@ def archive_stale(hdir, branch, stale_days):
     `superseded` files, and `active` files on `branch` that are older than
     the branch's newest active by more than `stale_days`. Returns moved names.
     Moves, never deletes; the archive is git-excluded with its parent."""
+    try:  # one git call, not one per file; on failure touch nothing
+        r = subprocess.run(
+            ["git", "ls-files", "--", "."], cwd=hdir, capture_output=True, text=True, timeout=5
+        )
+        if r.returncode != 0:
+            return []
+        tracked = {(hdir / ln).resolve() for ln in r.stdout.splitlines() if ln}
+    except Exception:
+        return []
     moved, actives = [], []
     for p, _text, fm in read_handoffs(hdir):
-        if is_tracked(p, hdir):  # never touch a committed file from a hook
+        if p.resolve() in tracked:  # never touch a committed file from a hook
             continue
         st = fm["status"]
         if st in ("done", "superseded"):
@@ -312,15 +319,23 @@ def archive_stale(hdir, branch, stale_days):
     except Exception:
         return []
     for p in moved:
-        dest, n = adir / p.name, 1
-        while dest.exists():
-            n += 1
-            dest = adir / f"{p.stem}.{n}{p.suffix}"
-        try:
-            p.rename(dest)
-            out.append(p.name)
-        except Exception:
-            pass
+        # link() fails if dest exists, so two sessions never clobber each other.
+        for n in range(1, 100):
+            dest = adir / (p.name if n == 1 else f"{p.stem}.{n}{p.suffix}")
+            try:
+                os.link(p, dest)
+            except FileExistsError:
+                continue
+            except Exception:
+                break
+            try:
+                p.unlink()
+                out.append(p.name)
+            except FileNotFoundError:  # another session moved it first
+                dest.unlink(missing_ok=True)
+            except Exception:
+                pass
+            break
     return out
 
 

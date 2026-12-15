@@ -134,6 +134,8 @@ sed -i.bak '/SAMEDAY/d; /2026-02-02/d' .claude/handoffs/small.md; rm .claude/han
 check "undated Updates: later one wins" 'load | grep -q NEWEST-U && ! load | grep -q OLDEST-U'
 $TIDY split .claude/handoffs/small.md >/dev/null
 check "split keeps content headings, moves older Update" 'grep -q CONTENT-HISTORY .claude/handoffs/small.md && grep -q NEWEST-U .claude/handoffs/small.md && grep -q OLDEST-U .claude/handoffs/archive/small.history.md'
+check "split keeps fence markers" '[ $(grep -c "^\`\`\`" .claude/handoffs/small.md) -eq 2 ]'
+check "split output re-parses with fenced ## inside the fence" 'python3 -c "import sys; sys.path.insert(0,\"$HOOKS\"); from _common import split_sections as s; b=open(\".claude/handoffs/small.md\").read(); p,x=s(b); assert p+\"\".join(t for _,t in x)==b; assert not any(\"FENCED\" in h for h,_ in x)"'
 check "split leaves no temp file" '! /bin/ls -a .claude/handoffs | grep -q "\.tmp$"'
 printf -- '---\nstatus: done\nbranch: feature/demo\n---\nCOMMITTED\n' > .claude/handoffs/shared.md
 git add -f .claude/handoffs/shared.md; git commit -qm shared
