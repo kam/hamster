@@ -2,7 +2,7 @@
   "id": "chmod-777",
   "tool": "Bash",
   "field": "command",
-  "pattern": "(^|[;&|(\\n]\\s*|\\b(?:sudo|xargs|exec|-exec|-execdir|env)\\s+)chmod\\s+(-[a-zA-Z]+\\s+)*(a[+=]rwx|ugo[+=]rwx|777|0777)\\b",
+  "pattern": "(?:^|[;&|(\\n{`!]\\s*|\\$\\(\\s*|['\\\"]\\s*|\\b(?:nohup|time|command|builtin|then|do|else|if|while|until|watch|parallel)\\s+|\\b(?:sudo|doas|env|xargs|nice|timeout|ssh|exec|execdir)(?:\\s+(?:-\\S+|\\w+=\\S*|[\\w.@:-]+(?=\\s+(?:/\\S*/)?chmod\\b)))*\\s+|\\b\\w+=\\S*\\s+)(?:/\\S*/)?chmod\\s+(-[a-zA-Z]+\\s+)*(a[+=]rwx|ugo[+=]rwx|777|0777)\\b",
   "action": "block",
   "message": "chmod 777 makes the path world-writable. Use the narrowest mode (755 / 644 / u+x).",
   "source": "bundled",
@@ -56,10 +56,102 @@
     {
       "input": "cd /tmp && chmod -R 777 x",
       "expect": "block"
+    },
+    {
+      "input": "nohup chmod 777 x",
+      "expect": "block"
+    },
+    {
+      "input": "time chmod 777 x",
+      "expect": "block"
+    },
+    {
+      "input": "sudo -u root chmod 777 x",
+      "expect": "block"
+    },
+    {
+      "input": "sudo -E chmod 777 x",
+      "expect": "block"
+    },
+    {
+      "input": "doas chmod 777 x",
+      "expect": "block"
+    },
+    {
+      "input": "timeout 5 chmod 777 x",
+      "expect": "block"
+    },
+    {
+      "input": "xargs -0 chmod 777",
+      "expect": "block"
+    },
+    {
+      "input": "env FOO=1 chmod 777 x",
+      "expect": "block"
+    },
+    {
+      "input": "FOO=1 chmod 777 x",
+      "expect": "block"
+    },
+    {
+      "input": "ssh host chmod 777 x",
+      "expect": "block"
+    },
+    {
+      "input": "find . -execdir chmod 777 {} \\;",
+      "expect": "block"
+    },
+    {
+      "input": "if chmod 777 x; then echo y; fi",
+      "expect": "block"
+    },
+    {
+      "input": "if true; then chmod 777 x; fi",
+      "expect": "block"
+    },
+    {
+      "input": "for f in a b; do chmod 777 $f; done",
+      "expect": "block"
+    },
+    {
+      "input": "{ chmod 777 x; }",
+      "expect": "block"
+    },
+    {
+      "input": "! chmod 777 x",
+      "expect": "block"
+    },
+    {
+      "input": "bash -c 'chmod 777 x'",
+      "expect": "block"
+    },
+    {
+      "input": "bash -c \"chmod 777 x\"",
+      "expect": "block"
+    },
+    {
+      "input": "ssh host 'chmod 777 x'",
+      "expect": "block"
+    },
+    {
+      "input": "/bin/chmod 777 x",
+      "expect": "block"
+    },
+    {
+      "input": "echo `chmod 777 x`",
+      "expect": "block"
+    },
+    {
+      "input": "git commit -m \"fix: never chmod 777\"",
+      "expect": "pass"
+    },
+    {
+      "input": "codex exec \"do not chmod 777\"",
+      "expect": "pass"
     }
   ],
   "flags": "q",
   "history": [
-    "2026-12-15: anchored to command position and flag q: prose such as a Codex prompt or `echo \"never chmod 777\"` blocked (rule audit)"
+    "2026-12-15: anchored to command position via known wrappers (sudo/doas/env/xargs/nice/timeout/ssh/exec, nohup/time/command/if/then/do, VAR=, quote, backtick, $( ) and flag q: prose such as a Codex prompt blocked (rule audit); review r1 added the wrapper forms the first anchor dropped"
   ]
 }
