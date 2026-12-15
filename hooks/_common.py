@@ -289,11 +289,11 @@ def archive_stale(hdir, branch, stale_days):
     Moves, never deletes; the archive is git-excluded with its parent."""
     try:  # one git call, not one per file; on failure touch nothing
         r = subprocess.run(
-            ["git", "ls-files", "--", "."], cwd=hdir, capture_output=True, text=True, timeout=5
+            ["git", "ls-files", "-z", "--", "."], cwd=hdir, capture_output=True, text=True, timeout=5
         )
         if r.returncode != 0:
             return []
-        tracked = {(hdir / ln).resolve() for ln in r.stdout.splitlines() if ln}
+        tracked = {(hdir / ln).resolve() for ln in r.stdout.split("\0") if ln}
     except Exception:
         return []
     moved, actives = [], []
@@ -331,10 +331,8 @@ def archive_stale(hdir, branch, stale_days):
             try:
                 p.unlink()
                 out.append(p.name)
-            except FileNotFoundError:  # another session moved it first
+            except Exception:  # moved by another session, or not removable: undo the link
                 dest.unlink(missing_ok=True)
-            except Exception:
-                pass
             break
     return out
 
