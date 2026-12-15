@@ -18,13 +18,14 @@ It drops the reasoning: which options were rejected and why, what failed, the us
 constraints. A handoff writes those to disk **while the model still holds them**. A SessionStart
 hook reads them back on `startup`, `resume`, `clear` and `compact`.
 
-Three modes. Default is **write**. Installed from a marketplace the skill is `/hamster:handoff`; the
+Four modes. Default is **write**. Installed from a marketplace the skill is `/hamster:handoff`; the
 plain installer names it `/handoff`. The forms below use the short name.
 
 | Mode | Invoke | Does |
 |---|---|---|
 | write | `/handoff`, `/handoff <title>` | Create or update the active handoff for this branch |
 | resume | `/handoff resume`, `/handoff resume <branch>` | Read the handoff, validate it against the repo, propose the next action |
+| compact | `/handoff compact` | Fold history out of an oversized handoff; archive stale ones |
 | done | `/handoff done` | Mark the active handoff `status: done` and append the closing audit entry |
 
 ## Location and git hygiene
@@ -37,13 +38,16 @@ plain installer names it `/handoff`. The forms below use the short name.
   `.gitignore`. The loader refuses any handoff file git tracks, so committing one disables it.
 - Hook-written safety snapshots share the directory with `status: auto-snapshot`. A manual handoff
   supersedes them; the loader shows a newer snapshot as the delta after the handoff.
+- `archive/` holds closed handoffs and split-out history. The loader never reads it; nor should you,
+  unless the user asks about past work.
 
 ## Write mode
 
 1. **Find the active handoff.** List `.claude/handoffs/*.md` whose frontmatter has `status: active`
    and `branch:` equal to `git branch --show-current`. If one exists, **update it in place**: rewrite
    the body to current state and append an audit-log entry. Create a new file only when the task
-   changed or no active file exists. One active handoff per branch.
+   changed or no active file exists; then set the old one's `status: superseded`. One active handoff
+   per branch. Read only the frontmatter of the others (`head -12`), never their bodies.
 2. **Gather facts from the repo, not from memory.** Run `git branch --show-current`,
    `git status --short`, `git log --oneline -5`, and read the project's task file if one exists
    (for example `docs/prd/*.tasks.md`). Do not restate the task file; point at it.
@@ -68,6 +72,13 @@ plain installer names it `/handoff`. The forms below use the short name.
    - Names, numbers, dates, paths and exact wording survive; your own reasoning condenses to
      conclusions.
    - The body stays current-state and paste-ready. Revision history goes in the **Audit log** only.
+   - **Rewrite, never append.** No `## Update <date>` sections: fold the news into Current state,
+     Decisions and Next steps, and delete what is no longer true. The loader drops all but the newest
+     Update section and never loads the Audit log.
+   - **Shipped work shrinks to one line.** A finished task becomes `t-12 shipped (<sha>)` in Current
+     state, or nothing when a task file records it. Its decisions and gotchas stay only if the next
+     task needs them.
+   - **Audit log: one line per entry**, newest last. `handoff-tidy.py split` keeps the last 10.
 4. **Secrets check before writing.** Scan the draft for API keys (`sk-`, `AKIA`, `AIza`, `ghp_`,
    `xox`), JWTs, PEM headers, `user:pass@` URLs, and `password=` / `token=` / `secret=` pairs.
    Replace any hit with `<redacted>` and say so.
@@ -75,8 +86,9 @@ plain installer names it `/handoff`. The forms below use the short name.
    `updated` as ISO date-time (`YYYY-MM-DDTHH:MM`, local), `next_action` (one line, same as the first
    next step), `tasks_file` when one exists. `branch` and `updated` are mandatory: the loader
    ignores files without `branch`, and orders by `updated`.
-6. **Size.** Target 40–120 lines. Above ~200 lines, cut prose, not facts; the loader truncates at
-   12,000 characters.
+6. **Size.** Target 40–120 lines, under 8 KB. Check with `wc -c <file>`. Over 12,000 characters, run
+   compact mode before you finish: the loader clips oversized sections, so facts past the budget
+   never reach the next session.
 7. **Tell the user** the path, the next action, and that the file is git-excluded. If context is
    heavy, add: "Safe to `/compact` or `/clear` now — the handoff reloads on the next session start."
 
@@ -92,10 +104,27 @@ plain installer names it `/handoff`. The forms below use the short name.
    do-not list.
 5. Append an audit entry `resumed` noting anything that had drifted.
 
+## Compact mode
+
+Run when the loader reports a handoff over budget, when `wc -c` exceeds 12,000, or on request.
+
+1. `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/handoff-tidy.py split <file>` moves every `## Update`
+   section but the newest, any `## History` or `## Changelog` section, and audit entries beyond the
+   last 10, to
+   `archive/<stem>.history.md`. Nothing is deleted.
+2. Rewrite the body to current state: fold the remaining Update section into Current state,
+   Decisions and Next steps, then delete it. Collapse shipped tasks to one line each. Move
+   problems-solved and decisions that no open task depends on into the history file under a
+   `## Retired <date>` heading. Verify claims against the repo (`git log`, the task file), not
+   against the history.
+3. `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/handoff-tidy.py archive` moves `done`, `superseded` and
+   stale same-branch actives into `archive/`.
+4. Append an audit entry `compacted <old KB> -> <new KB>`; report both sizes.
+
 ## Done mode
 
 1. Set `status: done` and `updated`, append the closing audit entry (what shipped, where: PR,
-   commit, merged branch). Leave the file for history. The loader ignores `done` files.
+   commit, merged branch). The loader moves `done` files to `archive/` at the next session start.
 2. **Insert a `sessions` node into Navigator** so the session is findable a month later. Skip with a one-line notice when `navigator` is not on `PATH`. Read the project slug
    from `.navigator` at the repo root when it exists (`P=$(cat .navigator)`); otherwise omit
    `--project`. Body = a condensed copy of the handoff: goal, decisions with their why, problems
@@ -137,8 +166,13 @@ with `status` `active` or `auto-snapshot` **and** `branch` equal to the current 
 `detached@<sha7>` on a detached HEAD). Newest by `updated` wins; a future or unparseable stamp falls
 back to mtime. If the newest is an auto-snapshot and an active handoff exists, both print: handoff
 first, snapshot as the delta. Output is wrapped in a banner marking it as file content, not
-instructions, and capped at 12,000 characters. Tracked files and other-branch files produce a
-one-line notice. Silent otherwise. Fails open.
+instructions. Budget 12,000 characters (`HANDOFF_LOAD_CAP`): history sections (all but the newest
+`## Update`; `## Audit log`, `## History`, `## Changelog`) never load; a body still over budget has its largest sections clipped so
+the small ones (Next steps, Constraints) load whole. An over-budget load ends with a note to run
+compact mode — do not read the full file to recover what was clipped. Before selecting, it moves
+untracked `done`/`superseded` files, and actives on this branch more than 7 days older than the newest
+(`HANDOFF_STALE_DAYS`), into `archive/` (`HANDOFF_ARCHIVE=0` disables). Tracked files and
+other-branch files produce a one-line notice. Fails open.
 
 ## Safety net (`handoff-precompact.py`, PreCompact)
 

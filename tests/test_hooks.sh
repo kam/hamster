@@ -94,6 +94,60 @@ check "offset-aware stamps compare as instants" 'TZ=Asia/Tokyo load | grep -q "^
 rm .claude/handoffs/*.md
 HANDOFF_LOAD_CAP= load; check "bad env fails open" '[ $? -eq 0 ]'
 
+echo "# loader budget and archive"
+TIDY="python3 $HOOKS/../scripts/handoff-tidy.py"
+BIG=.claude/handoffs/big.md
+{ printf -- '---\nstatus: active\nbranch: feature/demo\nupdated: 2026-03-01T00:00\n---\n# Handoff: big\n\n'
+  printf '## Update 2026-02-01 — OLD-UPDATE\n\nold\n\n## Update 2026-02-20 — NEW-UPDATE\n\nnew\n\n'
+  printf '## Current state\n\n'; for i in $(seq 1 400); do echo "- CURRENT line $i padding padding padding"; done
+  printf '\n```bash\n## not a heading\n```\n\n## Next steps\n\n1. **NEXT-ACTION**\n\n## Audit log\n\n'
+  for i in $(seq 1 15); do echo "- 2026-01-$i AUDIT-$i"; done; } > $BIG
+OUT=$(load)
+check "history: newest Update loads, older does not" 'grep -q NEW-UPDATE <<<"$OUT" && ! grep -q OLD-UPDATE <<<"$OUT"'
+check "audit log never loads" '! grep -q AUDIT- <<<"$OUT"'
+check "oversized section clipped, small one whole" 'grep -q "section clipped" <<<"$OUT" && grep -q NEXT-ACTION <<<"$OUT"'
+check "load stays under budget" '[ ${#OUT} -lt 14000 ]'
+check "no invitation to read the full file" '! grep -qi "read .* for the rest" <<<"$OUT" && grep -q "/handoff compact" <<<"$OUT"'
+$TIDY split $BIG >/dev/null; H=.claude/handoffs/archive/big.history.md
+check "split moves old Update to history" 'grep -q OLD-UPDATE $H && ! grep -q OLD-UPDATE $BIG && grep -q NEW-UPDATE $BIG'
+check "split keeps last 10 audit entries" '[ $(grep -c AUDIT- $BIG) -eq 10 ] && grep -q "AUDIT-1$" $H && ! grep -q "AUDIT-1$" $BIG'
+check "split keeps frontmatter" 'head -1 $BIG | grep -qx -- ---'
+check "split is idempotent" '$TIDY split $BIG | grep -q "nothing to split"'
+printf -- '---\nstatus: done\nbranch: feature/demo\nupdated: 2026-02-01T00:00\n---\nDONE\n' > .claude/handoffs/d.md
+printf -- '---\nstatus: active\nbranch: feature/demo\nupdated: 2026-01-01T00:00\n---\nSTALE\n' > .claude/handoffs/st.md
+printf -- '---\nstatus: active\nbranch: feature/demo\nupdated: 2026-02-27T00:00\n---\nRECENT\n' > .claude/handoffs/rc.md
+printf -- '---\nstatus: active\nbranch: other\nupdated: 2025-01-01T00:00\n---\nOTHERB\n' > .claude/handoffs/ob.md
+OUT=$(load)
+check "done and stale same-branch active archived" '[ -f .claude/handoffs/archive/d.md ] && [ -f .claude/handoffs/archive/st.md ] && grep -q "Archived 2" <<<"$OUT"'
+check "recent sibling active and other branch kept" '[ -f .claude/handoffs/rc.md ] && [ -f .claude/handoffs/ob.md ]'
+printf -- '---\nstatus: done\nbranch: feature/demo\n---\nX\n' > .claude/handoffs/d2.md
+HANDOFF_ARCHIVE=0 load >/dev/null
+check "HANDOFF_ARCHIVE=0 disables" '[ -f .claude/handoffs/d2.md ]'
+rm -rf .claude/handoffs/*
+printf -- '---\nstatus: active\nbranch: feature/demo\nupdated: 2026-03-01T00:00\n---\n## Notes\n\n```bash\n## FENCED-LINE\n```\n\n## History of the auth bug\n\nCONTENT-HISTORY\n\n## Update strategy for the client\n\nCONTENT-STRATEGY\n\n## Update — first\n\nOLDEST-U\n\n## Update — later\n\nNEWEST-U\n\n## Update 2026-02-02\n\nSAMEDAY-A\n\n## Update 2026-02-02\n\nSAMEDAY-B\n' > .claude/handoffs/small.md
+OUT=$(load)
+check "fenced ## is not a section" 'grep -q "## FENCED-LINE" <<<"$OUT" && ! grep -q "Clipped" <<<"$OUT"'
+check "content headings named History/Update load" 'grep -q CONTENT-HISTORY <<<"$OUT" && grep -q CONTENT-STRATEGY <<<"$OUT"'
+check "same-date Updates: later one wins" 'grep -q SAMEDAY-B <<<"$OUT" && ! grep -q SAMEDAY-A <<<"$OUT"'
+check "small file gets no compact advice" '! grep -q "/handoff compact" <<<"$OUT"'
+sed -i.bak '/SAMEDAY/d; /2026-02-02/d' .claude/handoffs/small.md; rm .claude/handoffs/small.md.bak
+check "undated Updates: later one wins" 'load | grep -q NEWEST-U && ! load | grep -q OLDEST-U'
+$TIDY split .claude/handoffs/small.md >/dev/null
+check "split keeps content headings, moves older Update" 'grep -q CONTENT-HISTORY .claude/handoffs/small.md && grep -q NEWEST-U .claude/handoffs/small.md && grep -q OLDEST-U .claude/handoffs/archive/small.history.md'
+check "split keeps fence markers" '[ $(grep -c "^\`\`\`" .claude/handoffs/small.md) -eq 2 ]'
+check "split output re-parses with fenced ## inside the fence" 'python3 -c "import sys; sys.path.insert(0,\"$HOOKS\"); from _common import split_sections as s; b=open(\".claude/handoffs/small.md\").read(); p,x=s(b); assert p+\"\".join(t for _,t in x)==b; assert not any(\"FENCED\" in h for h,_ in x)"'
+check "split leaves no temp file" '! /bin/ls -a .claude/handoffs | grep -q "\.tmp$"'
+printf -- '---\nstatus: done\nbranch: feature/demo\n---\nCOMMITTED\n' > .claude/handoffs/shared.md
+git add -f .claude/handoffs/shared.md; git commit -qm shared
+load >/dev/null
+check "tracked done handoff never moved" '[ -f .claude/handoffs/shared.md ] && ! git status --short | grep -q shared'
+git rm -q --cached .claude/handoffs/shared.md; git commit -qm unshare
+printf -- '---\nstatus: done\nbranch: feature/demo\n---\nDUP\n' > .claude/handoffs/d.md
+mkdir -p .claude/handoffs/archive; cp .claude/handoffs/d.md .claude/handoffs/archive/d.md
+load >/dev/null
+check "archive name collision gets a suffix" '[ -f .claude/handoffs/archive/d.2.md ] && [ ! -f .claude/handoffs/d.md ]'
+rm -rf .claude/handoffs/*
+
 echo "# session recap"
 RECAP="python3 $HOOKS/session-recap.py"
 P="$T/proj"; mkdir -p "$P"

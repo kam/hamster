@@ -226,6 +226,117 @@ def file_stamp(path, fm):
     )
 
 
+# --- handoff hygiene ---------------------------------------------------------
+# Sections that are history, not current state. The loader never loads them;
+# `handoff-tidy.py split` moves them to archive/<stem>.history.md.
+# Exact headings only: `## Update strategy for X` and `## History of the bug`
+# are content, not history.
+UPDATE_HEADING = re.compile(r"^##\s+Update(?:\s*$|\s*[:(—–-]|\s+\d{4}-\d{2}-\d{2})", re.I)
+HISTORY_HEADING = re.compile(
+    r"^##\s+(?:Audit log|History|Changelog)(?:\s*$|\s*[:(—–-])", re.I
+)
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2})?")
+ARCHIVE_SUBDIR = "archive"
+AUDIT_KEEP = 10  # audit-log entries kept in the handoff; older ones go to history
+
+
+def split_sections(body):
+    """Split markdown into (preamble, [(heading, text), ...]) at `## ` lines
+    outside fenced code. `text` includes its heading line."""
+    pre, sections, cur, fence = [], [], None, None
+    for line in body.splitlines(keepends=True):
+        m = re.match(r"^\s{0,3}(`{3,}|~{3,})", line)
+        if m:
+            mark = m.group(1)
+            if fence is None:
+                fence = mark
+            elif mark[0] == fence[0] and len(mark) >= len(fence) and not line.strip()[len(mark):]:
+                fence = None
+        elif fence is None and line.startswith("## "):
+            cur = [line.rstrip("\n"), []]
+            sections.append(cur)
+        # Every line lands somewhere: pre + sections must round-trip to body.
+        (pre if cur is None else cur[1]).append(line)
+    return "".join(pre), [(h, "".join(t)) for h, t in sections]
+
+
+def is_update(heading):
+    return bool(UPDATE_HEADING.match(heading))
+
+
+def is_history(heading):
+    return is_update(heading) or bool(HISTORY_HEADING.match(heading))
+
+
+def newest_update(sections):
+    """Index of the freshest `## Update` section, or None: the latest date in
+    its heading; on a tie or no date, the later section (sessions append)."""
+    best = None
+    for n, (h, _) in enumerate(sections):
+        if not is_update(h):
+            continue
+        m = _DATE.search(h)
+        key = (m.group(0).replace(" ", "T")[:16] if m else "", n)
+        if best is None or key > best[0]:
+            best = (key, n)
+    return best[1] if best else None
+
+
+def archive_stale(hdir, branch, stale_days):
+    """Move handoffs that can never load again into hdir/archive/: `done` and
+    `superseded` files, and `active` files on `branch` that are older than
+    the branch's newest active by more than `stale_days`. Returns moved names.
+    Moves, never deletes; the archive is git-excluded with its parent."""
+    try:  # one git call, not one per file; on failure touch nothing
+        r = subprocess.run(
+            ["git", "ls-files", "-z", "--", "."], cwd=hdir, capture_output=True, text=True, timeout=5
+        )
+        if r.returncode != 0:
+            return []
+        tracked = {(hdir / ln).resolve() for ln in r.stdout.split("\0") if ln}
+    except Exception:
+        return []
+    moved, actives = [], []
+    for p, _text, fm in read_handoffs(hdir):
+        if p.resolve() in tracked:  # never touch a committed file from a hook
+            continue
+        st = fm["status"]
+        if st in ("done", "superseded"):
+            moved.append(p)
+        elif st == "active" and fm["branch"] == branch:
+            actives.append((file_stamp(p, fm), p))
+    if len(actives) > 1:
+        actives.sort(reverse=True)
+        newest = actives[0][0]
+        cutoff = dt.timedelta(days=stale_days)
+        moved += [p for s, p in actives[1:] if newest - s > cutoff]
+    if not moved:
+        return []
+    adir = hdir / ARCHIVE_SUBDIR
+    out = []
+    try:
+        adir.mkdir(exist_ok=True)
+    except Exception:
+        return []
+    for p in moved:
+        # link() fails if dest exists, so two sessions never clobber each other.
+        for n in range(1, 100):
+            dest = adir / (p.name if n == 1 else f"{p.stem}.{n}{p.suffix}")
+            try:
+                os.link(p, dest)
+            except FileExistsError:
+                continue
+            except Exception:
+                break
+            try:
+                p.unlink()
+                out.append(p.name)
+            except Exception:  # moved by another session, or not removable: undo the link
+                dest.unlink(missing_ok=True)
+            break
+    return out
+
+
 def slug(value):
     return re.sub(r"[^A-Za-z0-9._-]+", "-", value).strip("-")[:80] or "x"
 
