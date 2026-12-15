@@ -269,11 +269,15 @@ def test_hook_timeout_is_passed_and_snapshot_survives_slow_server(env, tmp_path)
     assert time.time() - t0 < 6  # 2 attempts x 1 s + one 1.5 s sleep, not TIMEOUT
     repo = tmp_path / "repo"; repo.mkdir()
     subprocess.run(["git", "init", "-q", "-b", "b"], cwd=repo, check=True)
-    os.environ["HAMSTER_LM_HOOK_TIMEOUT"] = "1"
+    tr = tmp_path / "t.jsonl"  # one prompt, so the summary call really runs against the silent socket
+    tr.write_text(json.dumps({"type": "user", "message": {"role": "user", "content": "build the thing"}}) + "\n")
+    os.environ["HANDOFF_SUMMARY_TIMEOUT"] = "1"
+    t0 = time.time()
     r = subprocess.run([sys.executable, str(ROOT / "hooks" / "handoff-precompact.py")],
-                       input=json.dumps({"cwd": str(repo), "transcript_path": "", "trigger": "auto"}),
+                       input=json.dumps({"cwd": str(repo), "transcript_path": str(tr), "trigger": "auto"}),
                        capture_output=True, text=True, env=os.environ, timeout=25)
-    del os.environ["HAMSTER_LM_HOOK_TIMEOUT"]
+    del os.environ["HANDOFF_SUMMARY_TIMEOUT"]
     assert r.returncode == 0
+    assert time.time() - t0 < 15  # 1 s chat budget + one 4 s down-probe, well inside the 30 s hook
     assert list((repo / ".claude" / "handoffs").glob("*auto-snapshot.md"))
     sock.close()

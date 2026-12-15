@@ -23,7 +23,7 @@ from _lm import (  # noqa: E402
 )
 
 MODES = {  # mode: (instructions, max_tokens, tier)
-    "session": (SESSION_INSTRUCTIONS, 700, "quality"),
+    "session": (SESSION_INSTRUCTIONS, 1200, "quality"),
     "cluster": (CLUSTER_INSTRUCTIONS, 250, "quality"),
     "lesson": (LESSON_INSTRUCTIONS, 150, "quality"),
     "nudge": (NUDGE_INSTRUCTIONS, 40, "fast"),  # unused: nudge mode goes through _lm.nudge
