@@ -35,12 +35,17 @@ try:
         repo_context,
         slug,
     )
-    from _lm import HOOK_TIMEOUT, SESSION_INSTRUCTIONS, ask
+    from _lm import SESSION_INSTRUCTIONS, ask
     from _transcript import scan
 except Exception:  # a broken helper must never block a session or a compaction
     sys.exit(0)
 
 MAX_PROMPTS = 10
+# Local summary budget. 700 tokens cut summaries mid-sentence, and the shared 8 s hook
+# timeout dropped some outright (~60 tok/s). The snapshot is on disk before this call
+# and hooks.json allows 30 s, so the summary can take up to 22 s.
+SUMMARY_TOKENS = env_int("HANDOFF_SUMMARY_TOKENS", 1200)
+SUMMARY_TIMEOUT = float(os.environ.get("HANDOFF_SUMMARY_TIMEOUT", "22"))
 PROMPT_LEN = 400
 ASSISTANT_LEN = 800
 MAX_FILES = 25
@@ -164,8 +169,8 @@ def local_summary(prompts, last_text):
         return None
     src = "\n".join(f"User: {clip(p, 600)}" for p in prompts[-MAX_PROMPTS:])
     src += "\n\nAssistant (last): " + clip(last_text, 3000)
-    summary = ask(src, SESSION_INSTRUCTIONS, 700, tier="quality", timeout=HOOK_TIMEOUT)
-    return clip(summary, 4000) if summary else None
+    summary = ask(src, SESSION_INSTRUCTIONS, SUMMARY_TOKENS, tier="quality", timeout=SUMMARY_TIMEOUT)
+    return clip(summary, 7000) if summary else None
 
 
 def main():

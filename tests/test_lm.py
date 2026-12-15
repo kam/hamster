@@ -50,7 +50,7 @@ def test_summarize_cli_exit_3_without_model(monkeypatch, tmp_path):
     assert r.returncode == 3
 
 
-def test_retro_includes_local_draft(stub, monkeypatch):
+def test_retro_has_no_local_draft(stub, monkeypatch):
     monkeypatch.setenv("CLAUDE_HOME", str(stub / "home"))
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     log = ROOT / "hooks" / "tool-failure-log.py"
@@ -61,4 +61,6 @@ def test_retro_includes_local_draft(stub, monkeypatch):
             capture_output=True, text=True, env=os.environ)
     r = subprocess.run([sys.executable, str(retro)], input=json.dumps(
         {"session_id": "L", "cwd": "/tmp/p", "stop_hook_active": False}), capture_output=True, text=True, env=os.environ)
-    assert "Local draft from the local model" in json.loads(r.stdout)["reason"]
+    reason = json.loads(r.stdout)["reason"]
+    assert "error-retro hook" in reason
+    assert "Local draft from the local model" not in reason
