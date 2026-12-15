@@ -99,9 +99,9 @@ When the `navigator` CLI is on `PATH`, hamster reads and writes cross-project le
 
 ## Local model (any server, or Apple on-device)
 
-hamster drafts the cheap steps at zero API tokens: the retro's error grouping and lesson draft, and the pre-compaction session summary. `hamster-lm-ask session|cluster|lesson|nudge|save-session` exposes the same chain to skills and other plugins (the `nudge` "worth remembering?" verdict and `save-session` JSON are for those callers; hamster itself does not use them). Order: **your server → Apple on-device (macOS 26+) → the in-session model.**
+hamster drafts the cheap steps at zero API tokens: the pre-compaction session summary, and the error grouping `/hamster:retro` runs through `summarize.py cluster`. The error-retro Stop hook adds no local draft; Claude writes the lesson from the raw errors. `hamster-lm-ask session|cluster|lesson|nudge|save-session` exposes the same chain to skills and other plugins (the `nudge` "worth remembering?" verdict and `save-session` JSON are for those callers; hamster itself does not use them). Order: **your server → Apple on-device (macOS 26+) → the in-session model.**
 
-Inside hooks a model call is capped at `HAMSTER_LM_HOOK_TIMEOUT` (8 s) so a cold server falls through instead of eating the hook's budget; the pre-compaction snapshot is written before the summary is attempted.
+Inside hooks a model call is capped at `HAMSTER_LM_HOOK_TIMEOUT` (8 s) so a cold server falls through instead of eating the hook's budget. The pre-compaction summary has its own budget: `HANDOFF_SUMMARY_TOKENS` (1200) and `HANDOFF_SUMMARY_TIMEOUT` (20 s, trimmed to what is left of the hook's 30 s). The snapshot is written before the summary is attempted.
 
 ```bash
 /hamster:lm                 # probes oMLX :8000, LM Studio :1234, Ollama :11434, llama.cpp :8080; pick a fast + quality model

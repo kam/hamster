@@ -47,7 +47,8 @@ INPUT_CHARS_AFM = 12_000  # ~3k tokens; AFM window is 4–8k
 INPUT_CHARS_SERVER = 60_000
 TIMEOUT = float(os.environ.get("HAMSTER_LM_TIMEOUT", "120"))  # CLI / skills: first call may load weights
 # Hooks run under Claude Code's per-hook budget (see hooks.json); a cold server must
-# fall through, not kill the hook. Hooks pass timeout=HOOK_TIMEOUT to ask().
+# fall through, not kill the hook. Default hook budget for ask(); the PreCompact
+# summary sizes its own from what is left of its 30 s.
 HOOK_TIMEOUT = float(os.environ.get("HAMSTER_LM_HOOK_TIMEOUT", "8"))
 CHECK_TTL_AFM = 86_400
 CHECK_TTL_SERVER = 600
@@ -251,13 +252,16 @@ def available():
 def ask(prompt, instructions=None, max_tokens=400, tier="quality", timeout=None):
     """Reply text, or None when no local model is usable. Never raises.
     `timeout` (seconds) is a budget for the whole ask — server, its retry and
-    the on-device fallback together; hooks pass HOOK_TIMEOUT."""
+    the on-device fallback together; hooks pass HOOK_TIMEOUT or their own budget."""
     if not prompt or os.environ.get("HAMSTER_LM") == "0":
         return None
     deadline = time.monotonic() + timeout if timeout else None
     server = load_config().get("lm", {}).get("server")
     if server and server_ok(server):
-        out = server_ask(server, prompt, instructions, max_tokens, tier, timeout)
+        # the health probe may have spent part of the budget; hand on only what is left
+        left = None if deadline is None else deadline - time.monotonic()
+        out = None if left is not None and left < 1 else server_ask(
+            server, prompt, instructions, max_tokens, tier, left)
         if out:
             return out
     if deadline is not None:

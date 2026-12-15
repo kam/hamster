@@ -20,6 +20,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 try:
@@ -40,12 +41,15 @@ try:
 except Exception:  # a broken helper must never block a session or a compaction
     sys.exit(0)
 
+T0 = time.monotonic()
 MAX_PROMPTS = 10
-# Local summary budget. 700 tokens cut summaries mid-sentence, and the shared 8 s hook
-# timeout dropped some outright (~60 tok/s). The snapshot is on disk before this call
-# and hooks.json allows 30 s, so the summary can take up to 22 s.
+# Local summary: 1200 tokens (700 cut summaries mid-sentence). The snapshot is on disk
+# before the call. hooks.json kills the hook at 30 s, and ask() can spend up to two 4 s
+# /models probes around the chat call, so the chat gets what is left minus PROBE_RESERVE.
 SUMMARY_TOKENS = env_int("HANDOFF_SUMMARY_TOKENS", 1200)
-SUMMARY_TIMEOUT = float(os.environ.get("HANDOFF_SUMMARY_TIMEOUT", "22"))
+SUMMARY_TIMEOUT = env_int("HANDOFF_SUMMARY_TIMEOUT", 20)
+HOOK_BUDGET = 30  # keep in step with hooks.json PreCompact "timeout"
+PROBE_RESERVE = 9  # two 4 s probes + 1 s margin
 PROMPT_LEN = 400
 ASSISTANT_LEN = 800
 MAX_FILES = 25
@@ -169,7 +173,10 @@ def local_summary(prompts, last_text):
         return None
     src = "\n".join(f"User: {clip(p, 600)}" for p in prompts[-MAX_PROMPTS:])
     src += "\n\nAssistant (last): " + clip(last_text, 3000)
-    summary = ask(src, SESSION_INSTRUCTIONS, SUMMARY_TOKENS, tier="quality", timeout=SUMMARY_TIMEOUT)
+    budget = min(SUMMARY_TIMEOUT, HOOK_BUDGET - PROBE_RESERVE - (time.monotonic() - T0))
+    if budget < 3:
+        return None
+    summary = ask(src, SESSION_INSTRUCTIONS, SUMMARY_TOKENS, tier="quality", timeout=budget)
     return clip(summary, 7000) if summary else None
 
 
