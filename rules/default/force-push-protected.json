@@ -9,16 +9,57 @@
   "created": "2026-09-07",
   "keep": true,
   "tests": [
-    {"input": "git push --force origin main", "expect": "block"},
-    {"input": "git push -f origin master", "expect": "block"},
-    {"input": "git push origin --force-with-lease production", "expect": "block"},
-    {"input": "git push --force origin HEAD:main", "expect": "block"},
-    {"input": "git push origin +main", "expect": "block"},
-    {"input": "git push origin +HEAD:main", "expect": "block"},
-    {"input": "git push --force origin feature/x", "expect": "pass"},
-    {"input": "git push origin main", "expect": "pass"},
-    {"input": "git push -u origin main", "expect": "pass"},
-    {"input": "git push origin +feature/x", "expect": "pass"},
-    {"input": "git push origin +main:feature/x", "expect": "pass"}
+    {
+      "input": "git push --force origin main",
+      "expect": "block"
+    },
+    {
+      "input": "git push -f origin master",
+      "expect": "block"
+    },
+    {
+      "input": "git push origin --force-with-lease production",
+      "expect": "block"
+    },
+    {
+      "input": "git push --force origin HEAD:main",
+      "expect": "block"
+    },
+    {
+      "input": "git push origin +main",
+      "expect": "block"
+    },
+    {
+      "input": "git push origin +HEAD:main",
+      "expect": "block"
+    },
+    {
+      "input": "git push --force origin feature/x",
+      "expect": "pass"
+    },
+    {
+      "input": "git push origin main",
+      "expect": "pass"
+    },
+    {
+      "input": "git push -u origin main",
+      "expect": "pass"
+    },
+    {
+      "input": "git push origin +feature/x",
+      "expect": "pass"
+    },
+    {
+      "input": "git push origin +main:feature/x",
+      "expect": "pass"
+    },
+    {
+      "input": "echo 'git push --force origin main'",
+      "expect": "pass"
+    }
+  ],
+  "flags": "q",
+  "history": [
+    "2026-12-15: flag q: a quoted mention in a read-only echo/grep is data (rule audit)"
   ]
 }

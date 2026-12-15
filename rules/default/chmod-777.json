@@ -2,19 +2,64 @@
   "id": "chmod-777",
   "tool": "Bash",
   "field": "command",
-  "pattern": "(^|[;&|(]\\s*|\\s)chmod\\s+(-[a-zA-Z]+\\s+)*(a[+=]rwx|ugo[+=]rwx|777|0777)\\b",
+  "pattern": "(^|[;&|(\\n]\\s*|\\b(?:sudo|xargs|exec|-exec|-execdir|env)\\s+)chmod\\s+(-[a-zA-Z]+\\s+)*(a[+=]rwx|ugo[+=]rwx|777|0777)\\b",
   "action": "block",
   "message": "chmod 777 makes the path world-writable. Use the narrowest mode (755 / 644 / u+x).",
   "source": "bundled",
   "created": "2026-09-07",
   "keep": true,
   "tests": [
-    {"input": "chmod 777 script.sh", "expect": "block"},
-    {"input": "chmod -R 0777 /srv", "expect": "block"},
-    {"input": "chmod a+rwx dir", "expect": "block"},
-    {"input": "chmod a=rwx dir", "expect": "block"},
-    {"input": "chmod ugo+rwx dir", "expect": "block"},
-    {"input": "chmod +x script.sh", "expect": "pass"},
-    {"input": "chmod 755 bin/run", "expect": "pass"}
+    {
+      "input": "chmod 777 script.sh",
+      "expect": "block"
+    },
+    {
+      "input": "chmod -R 0777 /srv",
+      "expect": "block"
+    },
+    {
+      "input": "chmod a+rwx dir",
+      "expect": "block"
+    },
+    {
+      "input": "chmod a=rwx dir",
+      "expect": "block"
+    },
+    {
+      "input": "chmod ugo+rwx dir",
+      "expect": "block"
+    },
+    {
+      "input": "chmod +x script.sh",
+      "expect": "pass"
+    },
+    {
+      "input": "chmod 755 bin/run",
+      "expect": "pass"
+    },
+    {
+      "input": "echo \"never chmod 777 anything\"",
+      "expect": "pass"
+    },
+    {
+      "input": "node x.mjs task \"review: never chmod 777 anything\"",
+      "expect": "pass"
+    },
+    {
+      "input": "sudo chmod 777 /srv",
+      "expect": "block"
+    },
+    {
+      "input": "find . -type d -exec chmod 777 {} +",
+      "expect": "block"
+    },
+    {
+      "input": "cd /tmp && chmod -R 777 x",
+      "expect": "block"
+    }
+  ],
+  "flags": "q",
+  "history": [
+    "2026-12-15: anchored to command position and flag q: prose such as a Codex prompt or `echo \"never chmod 777\"` blocked (rule audit)"
   ]
 }
