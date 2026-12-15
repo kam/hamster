@@ -9,31 +9,106 @@
   "created": "2026-09-07",
   "keep": true,
   "tests": [
-    {"input": "rm -rf /", "expect": "block"},
-    {"input": "rm -rf ~", "expect": "block"},
-    {"input": "rm -rf ~/", "expect": "block"},
-    {"input": "rm -rf ~/*", "expect": "block"},
-    {"input": "rm -fr $HOME", "expect": "block"},
-    {"input": "rm -rf \"$HOME\"", "expect": "block"},
-    {"input": "rm -rf $HOME/", "expect": "block"},
-    {"input": "rm -rf \"$HOME\"/", "expect": "block"},
-    {"input": "rm -rf \"${HOME}\"/*", "expect": "block"},
-    {"input": "rm -rf \"$HOME\"/tmp", "expect": "pass"},
-    {"input": "rm -rf /*", "expect": "block"},
-    {"input": "cd /tmp && rm -rf .", "expect": "block"},
-    {"input": "rm -rf ./build", "expect": "pass"},
-    {"input": "rm -rf ~/.cache/foo", "expect": "pass"},
-    {"input": "rm -rf \"$HOME/tmp\"", "expect": "pass"},
-    {"input": "rm -rf /tmp/scratch", "expect": "pass"},
-    {"input": "rm -r notes.txt", "expect": "pass"},
-    {"input": "rm -rf /tmp/live && mkdir /tmp/live && du -sh .", "expect": "pass"},
-    {"input": "T=/tmp/aw; rm -rf $T; grep -rl foo .", "expect": "pass"},
-    {"input": "rm -rf /tmp/a && rm -rf /", "expect": "block"},
-    {"input": "rm -rf /tmp/a; rm -rf ~", "expect": "block"},
-    {"input": "rm -rf /tmp/x\ndu -sh .", "expect": "pass"},
-    {"input": "rm -rf /tmp/x\nrm -rf /", "expect": "block"}
+    {
+      "input": "rm -rf /",
+      "expect": "block"
+    },
+    {
+      "input": "rm -rf ~",
+      "expect": "block"
+    },
+    {
+      "input": "rm -rf ~/",
+      "expect": "block"
+    },
+    {
+      "input": "rm -rf ~/*",
+      "expect": "block"
+    },
+    {
+      "input": "rm -fr $HOME",
+      "expect": "block"
+    },
+    {
+      "input": "rm -rf \"$HOME\"",
+      "expect": "block"
+    },
+    {
+      "input": "rm -rf $HOME/",
+      "expect": "block"
+    },
+    {
+      "input": "rm -rf \"$HOME\"/",
+      "expect": "block"
+    },
+    {
+      "input": "rm -rf \"${HOME}\"/*",
+      "expect": "block"
+    },
+    {
+      "input": "rm -rf \"$HOME\"/tmp",
+      "expect": "pass"
+    },
+    {
+      "input": "rm -rf /*",
+      "expect": "block"
+    },
+    {
+      "input": "cd /tmp && rm -rf .",
+      "expect": "block"
+    },
+    {
+      "input": "rm -rf ./build",
+      "expect": "pass"
+    },
+    {
+      "input": "rm -rf ~/.cache/foo",
+      "expect": "pass"
+    },
+    {
+      "input": "rm -rf \"$HOME/tmp\"",
+      "expect": "pass"
+    },
+    {
+      "input": "rm -rf /tmp/scratch",
+      "expect": "pass"
+    },
+    {
+      "input": "rm -r notes.txt",
+      "expect": "pass"
+    },
+    {
+      "input": "rm -rf /tmp/live && mkdir /tmp/live && du -sh .",
+      "expect": "pass"
+    },
+    {
+      "input": "T=/tmp/aw; rm -rf $T; grep -rl foo .",
+      "expect": "pass"
+    },
+    {
+      "input": "rm -rf /tmp/a && rm -rf /",
+      "expect": "block"
+    },
+    {
+      "input": "rm -rf /tmp/a; rm -rf ~",
+      "expect": "block"
+    },
+    {
+      "input": "rm -rf /tmp/x\ndu -sh .",
+      "expect": "pass"
+    },
+    {
+      "input": "rm -rf /tmp/x\nrm -rf /",
+      "expect": "block"
+    },
+    {
+      "input": "echo \"never rm -rf ~\"",
+      "expect": "pass"
+    }
   ],
   "history": [
-    "2026-10-20: the operand scan stops at ;&| and newline — `rm -rf /tmp/x && du -sh .` blocked on the `.` two commands later (6 of 7 blocks in October were this shape)"
-  ]
+    "2026-10-20: the operand scan stops at ;&| and newline — `rm -rf /tmp/x && du -sh .` blocked on the `.` two commands later (6 of 7 blocks in October were this shape)",
+    "2026-12-15: flag q: a quoted mention in a read-only echo/grep is data (rule audit)"
+  ],
+  "flags": "q"
 }

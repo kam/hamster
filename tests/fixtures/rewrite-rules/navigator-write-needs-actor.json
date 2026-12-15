@@ -2,7 +2,7 @@
   "id": "navigator-write-needs-actor",
   "tool": "Bash",
   "field": "command",
-  "pattern": "(^|[;&|(\\n]\\s*|\\$\\(\\s*)navigator\\s+(insert|update|delete)\\b(?!(?:'[^']*'|\\\"(?:[^\\\"\\\\]|\\\\.)*\\\"|\\\\\\n|[^;&|\\n'\\\"])*--actor)",
+  "pattern": "(^|[;&|(\\n]\\s*|\\$\\(\\s*)navigator\\s+(insert|update|delete)\\b(?!(?:'[^']*'|\\\"(?:[^\\\"\\\\]|\\\\.)*\\\"|\\\\\\n|[^;&|\\n'\\\"#])*?\\s(?:--help|-h)(?=\\s|$))(?!(?:'[^']*'|\\\"(?:[^\\\"\\\\]|\\\\.)*\\\"|\\\\\\n|[^;&|\\n'\\\"])*--actor)",
   "action": "rewrite",
   "replace": "\\1navigator \\2 --actor agent:claude-code",
   "message": "navigator insert/update/delete need --actor agent:claude-code; write it after the verb (hamster inserts it when it can).",
@@ -63,11 +63,6 @@
       "input": "navigator update task/a --status done; navigator update task/b --status done",
       "expect": "rewrite",
       "output": "navigator update --actor agent:claude-code task/a --status done; navigator update --actor agent:claude-code task/b --status done"
-    },
-    {
-      "input": "navigator update --help",
-      "expect": "rewrite",
-      "output": "navigator update --actor agent:claude-code --help"
     },
     {
       "input": "navigator update task/foo --actor claude --status done",
@@ -149,6 +144,28 @@
     {
       "input": "echo 'navigator update task/x'",
       "expect": "pass"
+    },
+    {
+      "input": "navigator insert --help 2>&1 | head -30",
+      "expect": "pass"
+    },
+    {
+      "input": "navigator update -h",
+      "expect": "pass"
+    },
+    {
+      "input": "navigator update --help",
+      "expect": "pass"
+    },
+    {
+      "input": "navigator update task/x --body \"use -h for help\"",
+      "expect": "rewrite",
+      "output": "navigator update --actor agent:claude-code task/x --body \"use -h for help\""
+    },
+    {
+      "input": "navigator update task/x --status done # see -h",
+      "expect": "rewrite",
+      "output": "navigator update --actor agent:claude-code task/x --status done # see -h"
     }
   ],
   "created": "2026-09-29",
@@ -157,6 +174,7 @@
     "2026-10-13: flags q — a verb after a `|` inside a quoted grep pattern was blocked (dev-lead guard-residuals)",
     "2026-10-16: a backslash-newline continuation counts as part of the command — a multi-line insert carrying --actor on a later line was blocked (verity-gate live re-import decomposition)",
     "2026-10-18: block → rewrite (76 blocks): --actor agent:claude-code inserted after the verb; `navigator update --help` was blocked too",
-    "2026-10-18 r1: backslash continuation does not end the --actor scan; a verb inside a quoted string blocks (git) or is data (echo)"
+    "2026-10-18 r1: backslash continuation does not end the --actor scan; a verb inside a quoted string blocks (git) or is data (echo)",
+    "2026-12-15: --help / -h pass: `navigator insert --help` blocked under auto mode (rule audit); review r1: the --help scan skips quoted strings and comments"
   ]
 }
