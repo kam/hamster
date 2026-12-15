@@ -106,7 +106,6 @@ OUT=$(load)
 check "history: newest Update loads, older does not" 'grep -q NEW-UPDATE <<<"$OUT" && ! grep -q OLD-UPDATE <<<"$OUT"'
 check "audit log never loads" '! grep -q AUDIT- <<<"$OUT"'
 check "oversized section clipped, small one whole" 'grep -q "section clipped" <<<"$OUT" && grep -q NEXT-ACTION <<<"$OUT"'
-check "fenced ## is not a section" 'grep -q "## not a heading" <<<"$OUT" || grep -q "section clipped" <<<"$OUT"'
 check "load stays under budget" '[ ${#OUT} -lt 14000 ]'
 check "no invitation to read the full file" '! grep -qi "read .* for the rest" <<<"$OUT" && grep -q "/handoff compact" <<<"$OUT"'
 $TIDY split $BIG >/dev/null; H=.claude/handoffs/archive/big.history.md
@@ -124,6 +123,27 @@ check "recent sibling active and other branch kept" '[ -f .claude/handoffs/rc.md
 printf -- '---\nstatus: done\nbranch: feature/demo\n---\nX\n' > .claude/handoffs/d2.md
 HANDOFF_ARCHIVE=0 load >/dev/null
 check "HANDOFF_ARCHIVE=0 disables" '[ -f .claude/handoffs/d2.md ]'
+rm -rf .claude/handoffs/*
+printf -- '---\nstatus: active\nbranch: feature/demo\nupdated: 2026-03-01T00:00\n---\n## Notes\n\n```bash\n## FENCED-LINE\n```\n\n## History of the auth bug\n\nCONTENT-HISTORY\n\n## Update strategy for the client\n\nCONTENT-STRATEGY\n\n## Update — first\n\nOLDEST-U\n\n## Update — later\n\nNEWEST-U\n\n## Update 2026-02-02\n\nSAMEDAY-A\n\n## Update 2026-02-02\n\nSAMEDAY-B\n' > .claude/handoffs/small.md
+OUT=$(load)
+check "fenced ## is not a section" 'grep -q "## FENCED-LINE" <<<"$OUT" && ! grep -q "Clipped" <<<"$OUT"'
+check "content headings named History/Update load" 'grep -q CONTENT-HISTORY <<<"$OUT" && grep -q CONTENT-STRATEGY <<<"$OUT"'
+check "same-date Updates: later one wins" 'grep -q SAMEDAY-B <<<"$OUT" && ! grep -q SAMEDAY-A <<<"$OUT"'
+check "small file gets no compact advice" '! grep -q "/handoff compact" <<<"$OUT"'
+sed -i.bak '/SAMEDAY/d; /2026-02-02/d' .claude/handoffs/small.md; rm .claude/handoffs/small.md.bak
+check "undated Updates: later one wins" 'load | grep -q NEWEST-U && ! load | grep -q OLDEST-U'
+$TIDY split .claude/handoffs/small.md >/dev/null
+check "split keeps content headings, moves older Update" 'grep -q CONTENT-HISTORY .claude/handoffs/small.md && grep -q NEWEST-U .claude/handoffs/small.md && grep -q OLDEST-U .claude/handoffs/archive/small.history.md'
+check "split leaves no temp file" '! /bin/ls -a .claude/handoffs | grep -q "\.tmp$"'
+printf -- '---\nstatus: done\nbranch: feature/demo\n---\nCOMMITTED\n' > .claude/handoffs/shared.md
+git add -f .claude/handoffs/shared.md; git commit -qm shared
+load >/dev/null
+check "tracked done handoff never moved" '[ -f .claude/handoffs/shared.md ] && ! git status --short | grep -q shared'
+git rm -q --cached .claude/handoffs/shared.md; git commit -qm unshare
+printf -- '---\nstatus: done\nbranch: feature/demo\n---\nDUP\n' > .claude/handoffs/d.md
+mkdir -p .claude/handoffs/archive; cp .claude/handoffs/d.md .claude/handoffs/archive/d.md
+load >/dev/null
+check "archive name collision gets a suffix" '[ -f .claude/handoffs/archive/d.2.md ] && [ ! -f .claude/handoffs/d.md ]'
 rm -rf .claude/handoffs/*
 
 echo "# session recap"

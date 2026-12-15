@@ -25,11 +25,12 @@ from _common import (  # noqa: E402
     HANDOFF_DIR,
     archive_stale,
     env_int,
+    is_history,
+    is_update,
+    newest_update,
     repo_context,
     split_sections,
 )
-
-DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2})?")
 
 
 def split(path):
@@ -39,23 +40,13 @@ def split(path):
     head, body = text[:fm_end], text[fm_end:]
     pre, sections = split_sections(body)
 
-    updates = [
-        n for n, (h, _) in enumerate(sections) if re.match(r"##\s+Update\b", h, re.I)
-    ]
-    newest = None
-    if updates:
-        def key(n):
-            m = DATE.search(sections[n][0])
-            return (m.group(0).replace(" ", "T") if m else "", -n)
-        newest = max(updates, key=key)
+    newest = newest_update(sections)
 
     kept, moved = [], []
     for n, (h, b) in enumerate(sections):
-        if n in updates and n != newest:
-            moved.append(b)
-        elif re.match(r"##\s+(History|Changelog)\b", h, re.I):
-            moved.append(b)
-        elif re.match(r"##\s+Audit log\b", h, re.I):
+        if n == newest:
+            kept.append(b)
+        elif re.match(r"##\s+Audit log", h, re.I) and is_history(h):
             lines = b.splitlines(keepends=True)
             entries = [i for i, ln in enumerate(lines) if ln.startswith("- ")]
             if len(entries) > AUDIT_KEEP:
@@ -64,6 +55,8 @@ def split(path):
                 moved.append("## Audit log (older entries)\n\n" + "".join(lines[first:cut]))
                 b = "".join(lines[:first] + lines[cut:])
             kept.append(b)
+        elif is_update(h) or is_history(h):
+            moved.append(b)
         else:
             kept.append(b)
 
@@ -80,7 +73,9 @@ def split(path):
     with hist.open("a", encoding="utf-8") as f:
         f.write(chunk)
     new = head + pre + "".join(kept)
-    path.write_text(new, encoding="utf-8")
+    tmp = path.with_name(f".{path.name}.tmp")  # atomic: a crash never truncates
+    tmp.write_text(new, encoding="utf-8")
+    os.replace(tmp, path)
     print(
         f"split {path.name}: {len(text) // 1000} KB -> {len(new) // 1000} KB; "
         f"{len(moved)} section(s) appended to {os.path.relpath(hist)}"

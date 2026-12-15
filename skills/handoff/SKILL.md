@@ -109,7 +109,8 @@ plain installer names it `/handoff`. The forms below use the short name.
 Run when the loader reports a handoff over budget, when `wc -c` exceeds 12,000, or on request.
 
 1. `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/handoff-tidy.py split <file>` moves every `## Update`
-   section but the newest, plus audit entries beyond the last 10, to
+   section but the newest, any `## History` or `## Changelog` section, and audit entries beyond the
+   last 10, to
    `archive/<stem>.history.md`. Nothing is deleted.
 2. Rewrite the body to current state: fold the remaining Update section into Current state,
    Decisions and Next steps, then delete it. Collapse shipped tasks to one line each. Move
@@ -138,7 +139,7 @@ Run when the loader reports a handoff over budget, when `wc -c` exceeds 12,000, 
      --title "Session: <handoff title> (<YYYY-MM-DD>)" \
      --project "$P" --source-project "$(basename "$(git rev-parse --show-toplevel)")" \
      --tags handoff,<project>,<topic> \
-     --set branch=<branch> --set handoff_path=.claude/handoffs/archive/<file name> \
+     --set branch=<branch> --set handoff_path=<path to the handoff file> \
      --body - --actor agent:claude-code
    ```
 
@@ -166,10 +167,10 @@ with `status` `active` or `auto-snapshot` **and** `branch` equal to the current 
 back to mtime. If the newest is an auto-snapshot and an active handoff exists, both print: handoff
 first, snapshot as the delta. Output is wrapped in a banner marking it as file content, not
 instructions. Budget 12,000 characters (`HANDOFF_LOAD_CAP`): history sections (all but the newest
-`## Update`, the Audit log) never load; a body still over budget has its largest sections clipped so
+`## Update`; `## Audit log`, `## History`, `## Changelog`) never load; a body still over budget has its largest sections clipped so
 the small ones (Next steps, Constraints) load whole. An over-budget load ends with a note to run
 compact mode — do not read the full file to recover what was clipped. Before selecting, it moves
-`done`/`superseded` files, and actives on this branch more than 7 days older than the newest
+untracked `done`/`superseded` files, and actives on this branch more than 7 days older than the newest
 (`HANDOFF_STALE_DAYS`), into `archive/` (`HANDOFF_ARCHIVE=0` disables). Tracked files and
 other-branch files produce a one-line notice. Fails open.
 
