@@ -175,6 +175,38 @@ $TIDY done 2026-02-01-other-elsewhere >/dev/null
 check "done by stem works across branches" 'grep -qx "status: done" .claude/handoffs/2026-02-01-other-elsewhere.md'
 check "done leaves no temp file" '! /bin/ls -a .claude/handoffs | grep -q "\.tmp$"'
 rm -rf .claude/handoffs/*
+printf -- '---\nstatus: active\nbranch: feature/demo\n---\n# Handoff: No stamp\n\nstatus: active in the body\n' > .claude/handoffs/nostamp.md
+$TIDY done nostamp >/dev/null
+check "done without updated: keeps a valid frontmatter" 'python3 -c "import sys; sys.path.insert(0,\"$HOOKS\"); from _common import frontmatter as f; d=f(open(\".claude/handoffs/nostamp.md\").read()); assert d[\"status\"]==\"done\" and d[\"updated\"] and d[\"branch\"]==\"feature/demo\""'
+check "status: in the body untouched" 'grep -qx "status: active in the body" .claude/handoffs/nostamp.md'
+printf -- '---\r\nstatus: active\r\nbranch: feature/demo\r\nupdated: 2026-03-01T00:00\r\n---\r\n# Handoff: Crlf\r\n' > .claude/handoffs/crlf.md
+$TIDY done crlf >/dev/null
+check "CRLF kept, no bare LF" 'grep -q "status: done" .claude/handoffs/crlf.md && [ "$(tr -cd "\n" < .claude/handoffs/crlf.md | wc -c)" -eq "$(tr -cd "\r" < .claude/handoffs/crlf.md | wc -c)" ]'
+printf '\xef\xbb\xbf---\nstatus: active\nbranch: feature/demo\n---\nB\n' > .claude/handoffs/bom.md
+$TIDY done bom >/dev/null
+check "BOM kept and closes" 'head -c 3 .claude/handoffs/bom.md | od -An -tx1 | tr -s " " | grep -q "ef bb bf" && grep -qx "status: done" .claude/handoffs/bom.md'
+printf -- '---\nstatus: active\nbranch: feature/demo\n---\n\xff\xfe bad\n' > .claude/handoffs/latin.md
+OUT=$($TIDY done latin 2>&1); RC=$?
+check "non-UTF-8 file: exit 1, no traceback" '[ $RC -eq 1 ] && ! grep -q Traceback <<<"$OUT"'
+rm .claude/handoffs/latin.md
+printf -- '---\nstatus: active\nbranch: feature/demo\n---\nR\n' > .claude/handoffs/rel.md
+(cd /tmp && $TIDY done .claude/handoffs/rel.md --dir "$T" >/dev/null); RC=$?
+check "relative path resolves from --dir" '[ $RC -eq 0 ] && grep -qx "status: done" .claude/handoffs/rel.md'
+printf -- '---\nstatus: active\nbranch: feature/demo\n---\nA\n' > .claude/handoffs/abs.md
+$TIDY done "$T/.claude/handoffs/abs.md" >/dev/null
+check "absolute path closes" 'grep -qx "status: done" .claude/handoffs/abs.md'
+printf -- '---\nstatus: active\nbranch: feature/demo\n---\nX\n' > .claude/handoffs/x1.md
+printf -- '---\nstatus: active\nbranch: feature/demo\n---\nX\n' > .claude/handoffs/x2.md
+$TIDY done md >/dev/null; RC=$?
+check "part match ignores the .md suffix" '[ $RC -eq 1 ]'
+git add -f .claude/handoffs/x1.md; git commit -qm trk
+$TIDY done x1 >/dev/null; RC=$?
+check "tracked handoff is never closed" '[ $RC -eq 1 ] && grep -qx "status: active" .claude/handoffs/x1.md'
+git rm -q --cached .claude/handoffs/x1.md; git commit -qm untrk
+printf -- '---\nstatus: active\nbranch: feature/demo\n---\n## Audit logging plan\n\nPLAN\n' > .claude/handoffs/al.md
+$TIDY done al >/dev/null
+check "'## Audit logging' is content, a real audit log is added" '[ "$(grep -c "^## Audit log$" .claude/handoffs/al.md)" -eq 1 ]'
+rm -rf .claude/handoffs/*
 
 echo "# session recap"
 RECAP="python3 $HOOKS/session-recap.py"

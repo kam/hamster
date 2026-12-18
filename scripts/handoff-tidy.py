@@ -177,29 +177,52 @@ def list_handoffs(cwd, as_json=False):
     return 0
 
 
-def _resolve(actives, ref, branch):
-    """(match, candidates): one handoff, or the list to choose from."""
+def _resolve(actives, ref, branch, base="."):
+    """(match, candidates): one handoff, or the list to choose from. `ref` is
+    a path (relative to `base`), a file name, a stem, or part of a stem."""
     if ref is None:
         mine = [h for h in actives if h["branch"] == branch]
         return (mine[0], mine) if len(mine) == 1 else (None, mine)
     p = Path(ref).expanduser()
-    for h in actives:
-        if p.exists() and Path(h["path"]).resolve() == p.resolve():
-            return h, [h]
+    if not p.is_absolute():
+        p = Path(base) / p
+    if p.is_file():
+        hit = [h for h in actives if Path(h["path"]).resolve() == p.resolve()]
+        if hit:
+            return hit[0], hit
     exact = [h for h in actives if ref in (h["file"], h["file"][:-3])]
     if exact:
         return exact[0], exact
-    part = [h for h in actives if ref.lower() in h["file"].lower()]
+    part = [h for h in actives if ref.lower() in h["file"][:-3].lower()]
     return (part[0], part) if len(part) == 1 else (None, part)
+
+
+AUDIT_HEADING = re.compile(r"^##\s+Audit log(?:\s*$|\s*[:(—–-])", re.I)
 
 
 def _audit_append(body, entry):
     pre, sections = split_sections(body)
     for n, (h, b) in enumerate(sections):
-        if re.match(r"##\s+Audit log", h, re.I):
-            sections[n] = (h, b.rstrip("\n") + "\n" + entry + "\n" + ("\n" if n < len(sections) - 1 else ""))
+        if AUDIT_HEADING.match(h):
+            tail = "\n" if n < len(sections) - 1 else ""
+            sections[n] = (h, b.rstrip("\n") + "\n" + entry + "\n" + tail)
             return pre + "".join(t for _, t in sections)
     return body.rstrip("\n") + "\n\n## Audit log\n\n" + entry + "\n"
+
+
+def _close_frontmatter(fm_lines, stamp):
+    """Set every `status:` to done (the parser reads the last one) and every
+    `updated:` to the stamp; add `updated:` when absent."""
+    out, seen = [], False
+    for line in fm_lines:
+        if re.match(r"^\s*status:", line):
+            line = "status: done"
+        elif re.match(r"^\s*updated:", line):
+            line, seen = f"updated: {stamp}", True
+        out.append(line)
+    if not seen:
+        out.append(f"updated: {stamp}")
+    return out
 
 
 def done(cwd, ref=None, note=""):
@@ -207,7 +230,7 @@ def done(cwd, ref=None, note=""):
     if not top:
         return 1
     actives = _actives(hdir, top) if hdir.is_dir() else []
-    match, cands = _resolve(actives, ref, branch)
+    match, cands = _resolve(actives, ref, branch, cwd)
     if not match:
         if not cands:
             where = f"matching `{ref}`" if ref else f"on branch `{branch}`"
@@ -218,20 +241,35 @@ def done(cwd, ref=None, note=""):
             print(f"  {h['file']}  ({h['branch']}, {h['updated']}) {h['title']}")
         return 2
     path = Path(match["path"])
-    text = path.read_text(encoding="utf-8")
-    end = text.find("\n---", 3)
-    head, body = text[: end + 4], text[end + 4 :]
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"cannot read {path.name} as UTF-8 ({e.__class__.__name__}); close it by hand")
+        return 1
+    crlf = "\r\n" in text
+    bom = "\ufeff" if text.startswith("\ufeff") else ""
+    text = text[len(bom):].replace("\r\n", "\n")
+    lines = text.split("\n")
+    close = next((i for i in range(1, len(lines)) if lines[i].rstrip() == "---"), None)
+    if lines[0].rstrip() != "---" or close is None:
+        print(f"{path.name} has no frontmatter block; close it by hand")
+        return 1
     stamp = dt.datetime.now().strftime("%Y-%m-%dT%H:%M")
-    head = re.sub(r"(?m)^status:.*$", "status: done", head, count=1)
-    if re.search(r"(?m)^updated:", head):
-        head = re.sub(r"(?m)^updated:.*$", f"updated: {stamp}", head, count=1)
-    else:
-        head = head[: end] + f"\nupdated: {stamp}" + head[end:]
+    fm = _close_frontmatter(lines[1:close], stamp)
+    body = "\n".join(lines[close + 1 :])
     entry = f"- {stamp} done" + (f": {note.strip()}" if note.strip() else ".")
-    new = head + _audit_append(body, entry)
+    new = "\n".join(["---", *fm, "---"]) + "\n" + _audit_append(body, entry)
+    if crlf:
+        new = new.replace("\n", "\r\n")
     tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(new, encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "wb") as f:
+            f.write((bom + new).encode("utf-8"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
     print(f"closed {path.name} ({match['branch']}); archived at the next session start")
     return 0
 

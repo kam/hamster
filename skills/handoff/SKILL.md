@@ -49,7 +49,9 @@ plain installer names it `/handoff`. The forms below use the short name.
    the body to current state and append an audit-log entry. Create a new file only when the task
    changed or no active file exists. When the branch already has an active handoff for a
    *different* task, ask with `AskUserQuestion` (options: supersede it, keep both active, close it
-   as done) instead of superseding silently; several workstreams often share `main`. Read only the
+   as done) instead of superseding silently; several workstreams often share `main`. Say in the
+   "keep both" option that the loader archives an active handoff once it falls more than 7 days
+   (`HANDOFF_STALE_DAYS`) behind the branch's newest; a kept one survives by being updated. Read only the
    frontmatter of the others (`head -12`), never their bodies.
 2. **Gather facts from the repo, not from memory.** Run `git branch --show-current`,
    `git status --short`, `git log --oneline -5`, and read the project's task file if one exists
@@ -133,7 +135,7 @@ building a question.
 ## Done mode
 
 1. **Pick the handoff.** `/handoff done <name>` names it: a path, file name, stem, or a unique part
-   of the stem, on any branch. Bare `/handoff done` means the active handoff on the current
+   of the stem (case-insensitive), on any branch; a relative path resolves from `--dir` (default: the working directory). Bare `/handoff done` means the active handoff on the current
    branch. When several are active there, run `handoff-tidy.py list --json`, keep this branch's
    rows, and ask with `AskUserQuestion` (`multiSelect: true`; one option per handoff, label = title,
    description = `updated` and `next_action`; over four, print the list and ask for names).
