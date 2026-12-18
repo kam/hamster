@@ -6,7 +6,7 @@ description: >-
   failed, where things stand, and the one executable next action. Use at a task boundary, before a
   `/compact` or `/clear`, when the context is heavy, or when the user says "handoff", "write a
   handoff", "save state before compacting", "pick up where we left off", "resume from the
-  handoff", or "close the handoff". Files live in `<repo>/.claude/handoffs/` (git-excluded, never
+  handoff", "close the handoff", or "list handoffs". Files live in `<repo>/.claude/handoffs/` (git-excluded, never
   tracked). The newest one for the current branch is loaded automatically at session start by the
   companion `handoff-load.py` hook.
 ---
@@ -18,7 +18,7 @@ It drops the reasoning: which options were rejected and why, what failed, the us
 constraints. A handoff writes those to disk **while the model still holds them**. A SessionStart
 hook reads them back on `startup`, `resume`, `clear` and `compact`.
 
-Four modes. Default is **write**. Installed from a marketplace the skill is `/hamster:handoff`; the
+Five modes. Default is **write**. Installed from a marketplace the skill is `/hamster:handoff`; the
 plain installer names it `/handoff`. The forms below use the short name.
 
 | Mode | Invoke | Does |
@@ -26,7 +26,8 @@ plain installer names it `/handoff`. The forms below use the short name.
 | write | `/handoff`, `/handoff <title>` | Create or update the active handoff for this branch |
 | resume | `/handoff resume`, `/handoff resume <branch>` | Read the handoff, validate it against the repo, propose the next action |
 | compact | `/handoff compact` | Fold history out of an oversized handoff; archive stale ones |
-| done | `/handoff done` | Mark the active handoff `status: done` and append the closing audit entry |
+| list | `/handoff list` | Active handoffs on every branch, newest first; `*` marks the one that loads |
+| done | `/handoff done`, `/handoff done <name>` | Mark a handoff `status: done` and append the closing audit entry |
 
 ## Location and git hygiene
 
@@ -46,8 +47,10 @@ plain installer names it `/handoff`. The forms below use the short name.
 1. **Find the active handoff.** List `.claude/handoffs/*.md` whose frontmatter has `status: active`
    and `branch:` equal to `git branch --show-current`. If one exists, **update it in place**: rewrite
    the body to current state and append an audit-log entry. Create a new file only when the task
-   changed or no active file exists; then set the old one's `status: superseded`. One active handoff
-   per branch. Read only the frontmatter of the others (`head -12`), never their bodies.
+   changed or no active file exists. When the branch already has an active handoff for a
+   *different* task, ask with `AskUserQuestion` (options: supersede it, keep both active, close it
+   as done) instead of superseding silently; several workstreams often share `main`. Read only the
+   frontmatter of the others (`head -12`), never their bodies.
 2. **Gather facts from the repo, not from memory.** Run `git branch --show-current`,
    `git status --short`, `git log --oneline -5`, and read the project's task file if one exists
    (for example `docs/prd/*.tasks.md`). Do not restate the task file; point at it.
@@ -121,10 +124,20 @@ Run when the loader reports a handoff over budget, when `wc -c` exceeds 12,000, 
    stale same-branch actives into `archive/`.
 4. Append an audit entry `compacted <old KB> -> <new KB>`; report both sizes.
 
+## List mode
+
+Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/handoff-tidy.py list` and show its output. It reads
+frontmatter and the title line only; do not open the bodies. `--json` gives the same rows for
+building a question.
+
 ## Done mode
 
-1. Set `status: done` and `updated`, append the closing audit entry (what shipped, where: PR,
-   commit, merged branch). The loader moves `done` files to `archive/` at the next session start.
+1. **Pick the handoff.** `/handoff done <name>` names it: a path, file name, stem, or a unique part
+   of the stem, on any branch. Bare `/handoff done` means the active handoff on the current
+   branch. When several are active there, run `handoff-tidy.py list --json`, keep this branch's
+   rows, and ask with `AskUserQuestion` (`multiSelect: true`; one option per handoff, label = title,
+   description = `updated` and `next_action`; over four, print the list and ask for names).
+   Close each one picked with steps 2–3.
 2. **Insert a `sessions` node into Navigator** so the session is findable a month later. Skip with a one-line notice when `navigator` is not on `PATH`. Read the project slug
    from `.navigator` at the repo root when it exists (`P=$(cat .navigator)`); otherwise omit
    `--project`. Body = a condensed copy of the handoff: goal, decisions with their why, problems
@@ -143,9 +156,14 @@ Run when the loader reports a handoff over budget, when `wc -c` exceeds 12,000, 
      --body - --actor agent:claude-code
    ```
 
-   Record the printed slug in the closing audit entry. If the insert exits 4 (slug taken) add the
-   date-time to the title and retry once; on any other failure report the error and leave the
-   handoff marked done — the node is a copy, never the source of truth.
+   If the insert exits 4 (slug taken) add the date-time to the title and retry once; on any other
+   failure report the error and still close the handoff — the node is a copy, never the source of
+   truth.
+3. **Close it:** `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/handoff-tidy.py done <file> --note "<what
+   shipped, where: PR, commit, merged branch>; session node <slug>"`. The script sets
+   `status: done` and `updated` and appends the audit entry; never hand-edit the frontmatter. Exit
+   2 means the name matched several handoffs: ask which. The loader moves `done` files to
+   `archive/` at the next session start.
 
 ## What this is not
 

@@ -148,6 +148,34 @@ load >/dev/null
 check "archive name collision gets a suffix" '[ -f .claude/handoffs/archive/d.2.md ] && [ ! -f .claude/handoffs/d.md ]'
 rm -rf .claude/handoffs/*
 
+echo "# list and done"
+printf -- '---\nstatus: active\nbranch: feature/demo\nupdated: 2026-03-02T00:00\nnext_action: SHIP-GUARDS\n---\n# Handoff: Guard cut\n\n## Next steps\n\nG\n\n## Audit log\n\n- 2026-03-02T00:00 created.\n\n## Notes\n\nTAIL\n' > .claude/handoffs/2026-03-02-feature-demo-guard-cut.md
+printf -- '---\nstatus: active\nbranch: feature/demo\nupdated: 2026-03-01T00:00\nnext_action: RENDER-SCORM\n---\n# Handoff: Scorm package\n\nS\n' > .claude/handoffs/2026-03-01-feature-demo-scorm.md
+printf -- '---\nstatus: active\nbranch: other\nupdated: 2026-02-01T00:00\n---\n# Handoff: Elsewhere\n' > .claude/handoffs/2026-02-01-other-elsewhere.md
+printf -- '---\nstatus: auto-snapshot\nbranch: feature/demo\nupdated: 2026-01-01T00:00\n---\nSNAP\n' > .claude/handoffs/snap.md
+OUT=$(load)
+check "loader names the sibling active, not its body" 'grep -q "1 more active handoff(s) on \`feature/demo\`" <<<"$OUT" && grep -q "2026-03-01-feature-demo-scorm.md" <<<"$OUT" && ! grep -q "^S$" <<<"$OUT"'
+OUT=$($TIDY list)
+check "list: every branch, newest first, loaded one starred" '[ "$(grep -c "^[* ] 20" <<<"$OUT")" -eq 3 ] && grep -q "^\* 2026-03-02.*guard-cut" <<<"$OUT" && [ "$(grep -n scorm <<<"$OUT" | cut -d: -f1)" -lt "$(grep -n elsewhere <<<"$OUT" | cut -d: -f1)" ]'
+check "list: title and next_action, snapshots counted" 'grep -q "    Guard cut" <<<"$OUT" && grep -q "next: RENDER-SCORM" <<<"$OUT" && grep -q "1 auto-snapshot" <<<"$OUT"'
+check "list --json parses" '$TIDY list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert len(d)==3 and d[0][\"loads\"] and not d[1][\"loads\"]"'
+$TIDY done >/dev/null; RC=$?
+check "bare done with two actives on branch exits 2, changes nothing" '[ $RC -eq 2 ] && [ $(grep -l "^status: active" .claude/handoffs/*.md | wc -l) -eq 3 ]'
+$TIDY done feature-demo >/dev/null; RC=$?
+check "ambiguous part exits 2" '[ $RC -eq 2 ]'
+$TIDY done nope >/dev/null; RC=$?
+check "no match exits 1" '[ $RC -eq 1 ]'
+$TIDY done scorm --note "shipped abc123" >/dev/null; F=.claude/handoffs/2026-03-01-feature-demo-scorm.md
+check "named done sets status and updated" 'grep -qx "status: done" $F && ! grep -q "^updated: 2026-03-01T00:00" $F'
+check "done adds an audit log when missing" 'grep -q "^## Audit log" $F && grep -q "done: shipped abc123" $F'
+$TIDY done >/dev/null; RC=$?; G=.claude/handoffs/2026-03-02-feature-demo-guard-cut.md
+check "bare done with one active closes it" '[ $RC -eq 0 ] && grep -qx "status: done" $G'
+check "audit entry lands inside the audit section" 'python3 -c "t=open(\"$G\").read(); a=t.index(\"## Audit log\"); n=t.index(\"## Notes\"); assert a < t.index(\" done.\") < n"'
+$TIDY done 2026-02-01-other-elsewhere >/dev/null
+check "done by stem works across branches" 'grep -qx "status: done" .claude/handoffs/2026-02-01-other-elsewhere.md'
+check "done leaves no temp file" '! /bin/ls -a .claude/handoffs | grep -q "\.tmp$"'
+rm -rf .claude/handoffs/*
+
 echo "# session recap"
 RECAP="python3 $HOOKS/session-recap.py"
 P="$T/proj"; mkdir -p "$P"

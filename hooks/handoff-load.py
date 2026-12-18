@@ -22,6 +22,10 @@ load; a one-line note names what was left out. A body still over the cap
 share, so `Next steps` survives a bloated `Current state`. The loader never
 points the model at the full file: a re-read would undo the budget.
 
+Siblings. When other `active` handoffs share the branch, one line after
+the load names them and points at `/handoff list` and `/handoff done <name>`.
+Their bodies never load.
+
 Archive. Before selecting, `done`/`superseded` files and `active` files on
 this branch more than HANDOFF_STALE_DAYS (default 7) older than the newest
 active move to `.claude/handoffs/archive/` (HANDOFF_ARCHIVE=0 disables).
@@ -177,6 +181,20 @@ def main():
         return
 
     load = handoffs_to_load(mine)
+    shown = {c[2] for c in load}
+    siblings = sorted(
+        (c for c in mine if c[1] == "active" and c[2] not in shown), key=lambda c: c[0], reverse=True
+    )
+    _print_load(load, top, source, cap)
+    if siblings:
+        names = ", ".join(c[2].name for c in siblings[:3]) + (" …" if len(siblings) > 3 else "")
+        print(
+            f"[hamster] {len(siblings)} more active handoff(s) on `{branch}`, not loaded: "
+            f"{names}. `/handoff list` shows them; `/handoff done <name>` closes one."
+        )
+
+
+def _print_load(load, top, source, cap):
     if len(load) == 2:
         manual, (newest_stamp, _status, newest, newest_text) = load
         used = emit(manual[2], manual[3], top, source, cap, "reviewed handoff")

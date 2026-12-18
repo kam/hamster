@@ -9,10 +9,20 @@
   handoff-tidy.py archive [<repo dir>] Move `done`/`superseded` handoffs and
       stale same-branch actives into .claude/handoffs/archive/ (the loader
       does this at session start too).
+  handoff-tidy.py list [--json] [<repo dir>]   Active handoffs on every branch,
+      newest first: file, branch, updated, title, next_action; `*` marks the
+      one the loader shows for the current branch. Frontmatter and title only.
+  handoff-tidy.py done [<name>] [--note <text>] [--dir <repo dir>]   Mark an
+      active handoff `status: done`, stamp `updated`, append a closing audit
+      entry. <name> is a path, file name, stem, or a unique part of the stem.
+      Without <name>: the one active handoff on the current branch; with
+      several, prints them and exits 2 so the caller can ask which.
 
-Prints one line per action. Exit 0 on success or nothing to do, 1 on bad use.
+Prints one line per action. Exit 0 on success or nothing to do, 1 on bad use
+or no match, 2 when the choice is ambiguous.
 """
 import datetime as dt
+import json
 import os
 import re
 import sys
@@ -25,9 +35,14 @@ from _common import (  # noqa: E402
     HANDOFF_DIR,
     archive_stale,
     env_int,
+    file_stamp,
+    handoff_candidates,
+    handoffs_to_load,
     is_history,
+    is_tracked,
     is_update,
     newest_update,
+    read_handoffs,
     repo_context,
     split_sections,
 )
@@ -96,12 +111,156 @@ def archive(cwd):
     return 0
 
 
+def _title(text):
+    for line in text.splitlines():
+        if line.startswith("# "):
+            t = line[2:].strip()
+            return t[len("Handoff:"):].strip() if t.lower().startswith("handoff:") else t
+    return ""
+
+
+def _actives(hdir, top):
+    """Untracked `active` handoffs on every branch, newest first, as dicts."""
+    out = []
+    for p, text, fm in read_handoffs(hdir):
+        if fm["status"] != "active" or is_tracked(p, top):
+            continue
+        out.append(
+            {
+                "file": p.name,
+                "path": str(p),
+                "branch": fm["branch"],
+                "updated": file_stamp(p, fm).strftime("%Y-%m-%dT%H:%M"),
+                "title": _title(text),
+                "next_action": fm.get("next_action", ""),
+            }
+        )
+    return sorted(out, key=lambda h: h["updated"], reverse=True)
+
+
+def _hdir(cwd):
+    top, branch, _ = repo_context(cwd)
+    if not top:
+        print("not in a git work tree")
+        return None, None, None
+    return top, branch, Path(top) / HANDOFF_DIR
+
+
+def list_handoffs(cwd, as_json=False):
+    top, branch, hdir = _hdir(cwd)
+    if not top:
+        return 1
+    if not hdir.is_dir():
+        print("[]" if as_json else "no handoff directory")
+        return 0
+    actives = _actives(hdir, top)
+    mine, _tracked, _other = handoff_candidates(hdir, top, branch)
+    shown = {str(c[2]) for c in handoffs_to_load(mine) if c[1] == "active"}
+    snaps = sum(1 for _p, _t, fm in read_handoffs(hdir) if fm["status"] == "auto-snapshot")
+    for h in actives:
+        h["loads"] = h["path"] in shown
+        h["current_branch"] = h["branch"] == branch
+    if as_json:
+        print(json.dumps(actives, indent=2))
+        return 0
+    if not actives:
+        print("no active handoffs")
+    for h in actives:
+        mark = "*" if h["loads"] else " "
+        print(f"{mark} {h['updated'].replace('T', ' ')}  {h['branch']}  {h['file']}")
+        if h["title"]:
+            print(f"    {h['title']}")
+        if h["next_action"]:
+            print(f"    next: {h['next_action']}")
+    if snaps:
+        print(f"{snaps} auto-snapshot(s), not listed")
+    return 0
+
+
+def _resolve(actives, ref, branch):
+    """(match, candidates): one handoff, or the list to choose from."""
+    if ref is None:
+        mine = [h for h in actives if h["branch"] == branch]
+        return (mine[0], mine) if len(mine) == 1 else (None, mine)
+    p = Path(ref).expanduser()
+    for h in actives:
+        if p.exists() and Path(h["path"]).resolve() == p.resolve():
+            return h, [h]
+    exact = [h for h in actives if ref in (h["file"], h["file"][:-3])]
+    if exact:
+        return exact[0], exact
+    part = [h for h in actives if ref.lower() in h["file"].lower()]
+    return (part[0], part) if len(part) == 1 else (None, part)
+
+
+def _audit_append(body, entry):
+    pre, sections = split_sections(body)
+    for n, (h, b) in enumerate(sections):
+        if re.match(r"##\s+Audit log", h, re.I):
+            sections[n] = (h, b.rstrip("\n") + "\n" + entry + "\n" + ("\n" if n < len(sections) - 1 else ""))
+            return pre + "".join(t for _, t in sections)
+    return body.rstrip("\n") + "\n\n## Audit log\n\n" + entry + "\n"
+
+
+def done(cwd, ref=None, note=""):
+    top, branch, hdir = _hdir(cwd)
+    if not top:
+        return 1
+    actives = _actives(hdir, top) if hdir.is_dir() else []
+    match, cands = _resolve(actives, ref, branch)
+    if not match:
+        if not cands:
+            where = f"matching `{ref}`" if ref else f"on branch `{branch}`"
+            print(f"no active handoff {where}")
+            return 1
+        print(f"{len(cands)} active handoffs match; name one:")
+        for h in cands:
+            print(f"  {h['file']}  ({h['branch']}, {h['updated']}) {h['title']}")
+        return 2
+    path = Path(match["path"])
+    text = path.read_text(encoding="utf-8")
+    end = text.find("\n---", 3)
+    head, body = text[: end + 4], text[end + 4 :]
+    stamp = dt.datetime.now().strftime("%Y-%m-%dT%H:%M")
+    head = re.sub(r"(?m)^status:.*$", "status: done", head, count=1)
+    if re.search(r"(?m)^updated:", head):
+        head = re.sub(r"(?m)^updated:.*$", f"updated: {stamp}", head, count=1)
+    else:
+        head = head[: end] + f"\nupdated: {stamp}" + head[end:]
+    entry = f"- {stamp} done" + (f": {note.strip()}" if note.strip() else ".")
+    new = head + _audit_append(body, entry)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(new, encoding="utf-8")
+    os.replace(tmp, path)
+    print(f"closed {path.name} ({match['branch']}); archived at the next session start")
+    return 0
+
+
 def main(argv):
     if len(argv) >= 2 and argv[1] == "split" and len(argv) == 3:
         split(argv[2])
         return 0
     if len(argv) >= 2 and argv[1] == "archive":
         return archive(argv[2] if len(argv) > 2 else ".")
+    if len(argv) >= 2 and argv[1] == "list":
+        rest = argv[2:]
+        as_json = "--json" in rest
+        rest = [a for a in rest if a != "--json"]
+        return list_handoffs(rest[0] if rest else ".", as_json)
+    if len(argv) >= 2 and argv[1] == "done":
+        ref, note, cwd, rest = None, "", ".", argv[2:]
+        while rest:
+            a = rest.pop(0)
+            if a == "--note" and rest:
+                note = rest.pop(0)
+            elif a == "--dir" and rest:
+                cwd = rest.pop(0)
+            elif ref is None and not a.startswith("--"):
+                ref = a
+            else:
+                print(__doc__, file=sys.stderr)
+                return 1
+        return done(cwd, ref, note)
     print(__doc__, file=sys.stderr)
     return 1
 
