@@ -8,9 +8,10 @@ command in the tab, once a handoff names the merge. The model cannot run
 task. The fresh session reloads the handoff (handoff-load.py) and shows the
 recap (session-recap.py): the cycle is session continuity, hence hamster.
 
-The next command: `reset_next` in ~/.claude/hamster/config.json or
-HAMSTER_RESET_NEXT; else `/next-task` when dev-lead is enabled in
-~/.claude/settings.json; else `/standup`.
+The next command: HAMSTER_RESET_NEXT, else `reset_next` in
+~/.claude/hamster/config.json, else `/next-task` when dev-lead is enabled
+(user settings, then the project's `.claude/settings.json` and
+`settings.local.json`, later wins), else `/standup`.
 
 Outside an armed tab this hook does nothing: no message, no Stop block, no
 marker. Outside agent-term (`AGENT_TERM_SESSION` unset) it ends before
@@ -24,7 +25,8 @@ Two events, dispatched on `hook_event_name`:
     merge of a remote-tracking ref is a sync and skipped). The command's `cd`
     / `git -C` targets are checked before `cwd`, so a task that lands in a
     sibling repo counts; a target under a scratch root (HAMSTER_SCRATCH_DIRS,
-    default /tmp and $TMPDIR) is a dry run and does not. Writes a due record
+    default /tmp and $TMPDIR) is a dry run and does not. Only if
+    `agent-term inject --probe` exits 0 (checked first), writes a due record
     and tells the model to write the handoff naming the merge SHA.
   Stop: with a due record, the newest handoff under the session repo's
     `.claude/handoffs/` (auto-snapshots skipped) newer than the merge and
@@ -106,19 +108,52 @@ def _json(path):
         return {}
 
 
-def next_command():
-    """What agent-term types after `/clear`."""
-    env = os.environ.get("HAMSTER_RESET_NEXT", "").strip()
-    if env.startswith("/"):
+def project_dir(cwd):
+    """The session's project: CLAUDE_PROJECT_DIR, else the nearest parent of
+    `cwd` holding `.git` (no git call: this runs before the probe)."""
+    env = os.environ.get("CLAUDE_PROJECT_DIR")
+    if env and os.path.isdir(env):
         return env
+    d = os.path.abspath(cwd or os.getcwd())
+    while True:
+        if os.path.exists(os.path.join(d, ".git")):
+            return d
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+
+
+_NEXT = {}
+
+
+def next_command(cwd=None):
+    """What agent-term types after `/clear`. dev-lead's enablement merges the
+    settings scopes as Claude Code does: user, then the project's
+    `.claude/settings.json`, then `settings.local.json`, later wins."""
+    if "cmd" in _NEXT:
+        return _NEXT["cmd"]
+    env = os.environ.get("HAMSTER_RESET_NEXT", "").strip()
     state = os.environ.get("HAMSTER_STATE") or os.path.join(claude_home(), "hamster")
     cfg = str(_json(os.path.join(state, "config.json")).get("reset_next") or "").strip()
-    if cfg.startswith("/"):
-        return cfg
-    plugins = _json(os.path.join(claude_home(), "settings.json")).get("enabledPlugins") or {}
-    if any(k.split("@")[0] == "dev-lead" and v for k, v in plugins.items()):
-        return "/next-task"
-    return "/standup"
+    if env.startswith("/"):
+        cmd = env
+    elif cfg.startswith("/"):
+        cmd = cfg
+    else:
+        files = [os.path.join(claude_home(), "settings.json")]
+        top = project_dir(cwd)
+        if top:
+            files += [os.path.join(top, ".claude", n) for n in ("settings.json", "settings.local.json")]
+        enabled = {}
+        for f in files:
+            plugins = _json(f).get("enabledPlugins")
+            if isinstance(plugins, dict):
+                enabled.update(plugins)
+        dev_lead = any(k.split("@")[0] == "dev-lead" and v for k, v in enabled.items())
+        cmd = "/next-task" if dev_lead else "/standup"
+    _NEXT["cmd"] = cmd
+    return cmd
 
 
 # --- merge detection (PostToolUse) -----------------------------------------
@@ -353,6 +388,7 @@ def main():
             or not os.environ.get("AGENT_TERM_SESSION")):
         return
     data = json.load(sys.stdin)
+    next_command(data.get("cwd"))  # resolve once, from the session's project
     event = data.get("hook_event_name")
     if event == "PostToolUse":
         on_merge(data)
