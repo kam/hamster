@@ -7,7 +7,11 @@ session's transcript whose records ran inside the same repo. The recap lists
 the last prompts, files edited, commits in that session's time window, and
 the opening of the last assistant reply — parsed, never summarised by a model.
 Headless (`sdk-cli`) sessions are skipped. A session a handoff already covers
-gets no recap, since it would repeat the handoff (`covered_by_handoff`).
+(`covered_by_handoff`) still shows the recap to the user, who sees nothing of
+the handoff the loader gives the model, but sends the model nothing: the
+handoff already carries it. Until 0.13.2 a covered session got no recap at
+all, so an agent-term auto-reset (`/clear` → `/next-task`) left the user with
+no view of what the last session did.
 Selection is by mtime, so a second interactive session live in the same repo
 can be the one recapped.
 
@@ -291,23 +295,18 @@ def main():
         s = read_session(str(path))
         if not belongs(s, top, cwd):
             continue
-        if covered_by_handoff(top, branch, s):
-            return  # the newest session is covered; an older one is not "the last session"
+        covered = covered_by_handoff(top, branch, s)
         lines = recap(path, top, s)
-        if not lines:
+        if not lines:  # no prompts; never covered either (covered needs a stamped prompt)
             continue
         text = "\n".join(lines)
-        print(
-            json.dumps(
-                {
-                    "systemMessage": text,
-                    "hookSpecificOutput": {
-                        "hookEventName": "SessionStart",
-                        "additionalContext": BANNER.format(name=path.name) + text + "\n=== END RECAP ===",
-                    },
-                }
-            )
-        )
+        out = {"systemMessage": text}
+        if not covered:  # a covered session's handoff already reaches the model
+            out["hookSpecificOutput"] = {
+                "hookEventName": "SessionStart",
+                "additionalContext": BANNER.format(name=path.name) + text + "\n=== END RECAP ===",
+            }
+        print(json.dumps(out))
         return
 
 
