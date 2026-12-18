@@ -261,29 +261,30 @@ H="$T/.claude/handoffs"; mkdir -p "$H"
 at(){ TZ=UTC touch -t "$1" "$2"; }   # UTC [[CC]YY]MMDDhhmm[.SS], portable
 hf(){ printf -- '---\nstatus: %s\nbranch: %s\n%b---\nH\n' "$1" "$2" "${4:-}" > "$H/$3"; }
 hf active feature/demo r.md; at 202601010904.00 "$H/r.md"
-check "active handoff written after last prompt silences recap" '[ -z "$(recap clear)" ]'
+OUT=$(recap clear)
+check "covered session: recap shown to the user, not sent to the model" 'grep -q "add csv export" <<<"$OUT" && ! grep -q additionalContext <<<"$OUT"'
 at 202601010903.00 "$H/r.md"
-check "prompts after the handoff keep the recap" 'grep -q "add csv export" <<<"$(recap clear)"'
+check "prompts after the handoff keep the recap for the model too" 'grep -q additionalContext <<<"$(recap clear)"'
 hf done feature/demo r.md
-check "done handoff does not silence recap" '[ -n "$(recap clear)" ]'
+check "done handoff does not silence recap" 'grep -q additionalContext <<<"$(recap clear)"'
 hf active other r.md
-check "other-branch handoff does not silence recap" '[ -n "$(recap clear)" ]'
+check "other-branch handoff does not silence recap" 'grep -q additionalContext <<<"$(recap clear)"'
 printf -- '---\nstatus: active\n---\nH\n' > "$H/r.md"
-check "handoff without branch does not silence recap" '[ -n "$(recap clear)" ]'
+check "handoff without branch does not silence recap" 'grep -q additionalContext <<<"$(recap clear)"'
 hf active feature/demo r.md; git add -f "$H/r.md"; git commit -qm track-handoff
-check "tracked handoff does not silence recap" '[ -n "$(recap clear)" ]'
+check "tracked handoff does not silence recap" 'grep -q additionalContext <<<"$(recap clear)"'
 git rm -q --cached "$H/r.md"; git commit -qm untrack-handoff; rm "$H/r.md"
 hf auto-snapshot feature/demo s.md; at 202601010904.30 "$H/s.md"
-check "mid-turn auto-snapshot (before last record) keeps the recap" '[ -n "$(recap clear)" ]'
+check "mid-turn auto-snapshot (before last record) keeps the recap" 'grep -q additionalContext <<<"$(recap clear)"'
 at 202601010906.00 "$H/s.md"
-check "auto-snapshot after last record silences recap" '[ -z "$(recap clear)" ]'
+check "auto-snapshot after last record: user-only recap" 'OUT=$(recap clear); grep -q systemMessage <<<"$OUT" && ! grep -q additionalContext <<<"$OUT"'
 rm "$H/s.md"
 hf active feature/demo new.md 'updated: 2026-01-01T10:00\n'; at 202601010900.00 "$H/new.md"
 hf active feature/demo old.md 'updated: 2026-01-01T08:00\n'; at 202601010910.00 "$H/old.md"
-check "a handoff the loader skips does not silence recap" '[ -n "$(recap clear)" ]'
+check "a handoff the loader skips does not silence recap" 'grep -q additionalContext <<<"$(recap clear)"'
 rm "$H"/*.md
 git checkout -q -b recap-other; hf active recap-other r.md
-check "handoff on a branch the session never ran on keeps the recap" '[ -n "$(recap clear)" ]'
+check "handoff on a branch the session never ran on keeps the recap" 'grep -q additionalContext <<<"$(recap clear)"'
 git checkout -q feature/demo; git branch -q -D recap-other
 rm -rf "$H"
 NOPATH=$(echo '{"cwd":"'"$T"'","source":"clear","transcript_path":""}' | $RECAP)
