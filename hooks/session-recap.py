@@ -297,9 +297,7 @@ def main():
             continue
         covered = covered_by_handoff(top, branch, s)
         lines = recap(path, top, s)
-        if not lines:
-            if covered:
-                return  # the newest session is covered; an older one is not "the last session"
+        if not lines:  # no prompts; never covered either (covered needs a stamped prompt)
             continue
         text = "\n".join(lines)
         out = {"systemMessage": text}
