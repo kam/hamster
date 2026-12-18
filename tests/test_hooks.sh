@@ -148,6 +148,66 @@ load >/dev/null
 check "archive name collision gets a suffix" '[ -f .claude/handoffs/archive/d.2.md ] && [ ! -f .claude/handoffs/d.md ]'
 rm -rf .claude/handoffs/*
 
+echo "# list and done"
+printf -- '---\nstatus: active\nbranch: feature/demo\nupdated: 2026-03-02T00:00\nnext_action: SHIP-GUARDS\n---\n# Handoff: Guard cut\n\n## Next steps\n\nG\n\n## Audit log\n\n- 2026-03-02T00:00 created.\n\n## Notes\n\nTAIL\n' > .claude/handoffs/2026-03-02-feature-demo-guard-cut.md
+printf -- '---\nstatus: active\nbranch: feature/demo\nupdated: 2026-03-01T00:00\nnext_action: RENDER-SCORM\n---\n# Handoff: Scorm package\n\nS\n' > .claude/handoffs/2026-03-01-feature-demo-scorm.md
+printf -- '---\nstatus: active\nbranch: other\nupdated: 2026-02-01T00:00\n---\n# Handoff: Elsewhere\n' > .claude/handoffs/2026-02-01-other-elsewhere.md
+printf -- '---\nstatus: auto-snapshot\nbranch: feature/demo\nupdated: 2026-01-01T00:00\n---\nSNAP\n' > .claude/handoffs/snap.md
+OUT=$(load)
+check "loader names the sibling active, not its body" 'grep -q "1 more active handoff(s) on \`feature/demo\`" <<<"$OUT" && grep -q "2026-03-01-feature-demo-scorm.md" <<<"$OUT" && ! grep -q "^S$" <<<"$OUT"'
+OUT=$($TIDY list)
+check "list: every branch, newest first, loaded one starred" '[ "$(grep -c "^[* ] 20" <<<"$OUT")" -eq 3 ] && grep -q "^\* 2026-03-02.*guard-cut" <<<"$OUT" && [ "$(grep -n scorm <<<"$OUT" | cut -d: -f1)" -lt "$(grep -n elsewhere <<<"$OUT" | cut -d: -f1)" ]'
+check "list: title and next_action, snapshots counted" 'grep -q "    Guard cut" <<<"$OUT" && grep -q "next: RENDER-SCORM" <<<"$OUT" && grep -q "1 auto-snapshot" <<<"$OUT"'
+check "list --json parses" '$TIDY list --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert len(d)==3 and d[0][\"loads\"] and not d[1][\"loads\"]"'
+$TIDY done >/dev/null; RC=$?
+check "bare done with two actives on branch exits 2, changes nothing" '[ $RC -eq 2 ] && [ $(grep -l "^status: active" .claude/handoffs/*.md | wc -l) -eq 3 ]'
+$TIDY done feature-demo >/dev/null; RC=$?
+check "ambiguous part exits 2" '[ $RC -eq 2 ]'
+$TIDY done nope >/dev/null; RC=$?
+check "no match exits 1" '[ $RC -eq 1 ]'
+$TIDY done scorm --note "shipped abc123" >/dev/null; F=.claude/handoffs/2026-03-01-feature-demo-scorm.md
+check "named done sets status and updated" 'grep -qx "status: done" $F && ! grep -q "^updated: 2026-03-01T00:00" $F'
+check "done adds an audit log when missing" 'grep -q "^## Audit log" $F && grep -q "done: shipped abc123" $F'
+$TIDY done >/dev/null; RC=$?; G=.claude/handoffs/2026-03-02-feature-demo-guard-cut.md
+check "bare done with one active closes it" '[ $RC -eq 0 ] && grep -qx "status: done" $G'
+check "audit entry lands inside the audit section" 'python3 -c "t=open(\"$G\").read(); a=t.index(\"## Audit log\"); n=t.index(\"## Notes\"); assert a < t.index(\" done.\") < n"'
+$TIDY done 2026-02-01-other-elsewhere >/dev/null
+check "done by stem works across branches" 'grep -qx "status: done" .claude/handoffs/2026-02-01-other-elsewhere.md'
+check "done leaves no temp file" '! /bin/ls -a .claude/handoffs | grep -q "\.tmp$"'
+rm -rf .claude/handoffs/*
+printf -- '---\nstatus: active\nbranch: feature/demo\n---\n# Handoff: No stamp\n\nstatus: active in the body\n' > .claude/handoffs/nostamp.md
+$TIDY done nostamp >/dev/null
+check "done without updated: keeps a valid frontmatter" 'python3 -c "import sys; sys.path.insert(0,\"$HOOKS\"); from _common import frontmatter as f; d=f(open(\".claude/handoffs/nostamp.md\").read()); assert d[\"status\"]==\"done\" and d[\"updated\"] and d[\"branch\"]==\"feature/demo\""'
+check "status: in the body untouched" 'grep -qx "status: active in the body" .claude/handoffs/nostamp.md'
+printf -- '---\r\nstatus: active\r\nbranch: feature/demo\r\nupdated: 2026-03-01T00:00\r\n---\r\n# Handoff: Crlf\r\n' > .claude/handoffs/crlf.md
+$TIDY done crlf >/dev/null
+check "CRLF kept, no bare LF" 'grep -q "status: done" .claude/handoffs/crlf.md && [ "$(tr -cd "\n" < .claude/handoffs/crlf.md | wc -c)" -eq "$(tr -cd "\r" < .claude/handoffs/crlf.md | wc -c)" ]'
+printf '\xef\xbb\xbf---\nstatus: active\nbranch: feature/demo\n---\nB\n' > .claude/handoffs/bom.md
+$TIDY done bom >/dev/null
+check "BOM kept and closes" 'head -c 3 .claude/handoffs/bom.md | od -An -tx1 | tr -s " " | grep -q "ef bb bf" && grep -qx "status: done" .claude/handoffs/bom.md'
+printf -- '---\nstatus: active\nbranch: feature/demo\n---\n\xff\xfe bad\n' > .claude/handoffs/latin.md
+OUT=$($TIDY done latin 2>&1); RC=$?
+check "non-UTF-8 file: exit 1, no traceback" '[ $RC -eq 1 ] && ! grep -q Traceback <<<"$OUT"'
+rm .claude/handoffs/latin.md
+printf -- '---\nstatus: active\nbranch: feature/demo\n---\nR\n' > .claude/handoffs/rel.md
+(cd /tmp && $TIDY done .claude/handoffs/rel.md --dir "$T" >/dev/null); RC=$?
+check "relative path resolves from --dir" '[ $RC -eq 0 ] && grep -qx "status: done" .claude/handoffs/rel.md'
+printf -- '---\nstatus: active\nbranch: feature/demo\n---\nA\n' > .claude/handoffs/abs.md
+$TIDY done "$T/.claude/handoffs/abs.md" >/dev/null
+check "absolute path closes" 'grep -qx "status: done" .claude/handoffs/abs.md'
+printf -- '---\nstatus: active\nbranch: feature/demo\n---\nX\n' > .claude/handoffs/x1.md
+printf -- '---\nstatus: active\nbranch: feature/demo\n---\nX\n' > .claude/handoffs/x2.md
+$TIDY done md >/dev/null; RC=$?
+check "part match ignores the .md suffix" '[ $RC -eq 1 ]'
+git add -f .claude/handoffs/x1.md; git commit -qm trk
+$TIDY done x1 >/dev/null; RC=$?
+check "tracked handoff is never closed" '[ $RC -eq 1 ] && grep -qx "status: active" .claude/handoffs/x1.md'
+git rm -q --cached .claude/handoffs/x1.md; git commit -qm untrk
+printf -- '---\nstatus: active\nbranch: feature/demo\n---\n## Audit logging plan\n\nPLAN\n' > .claude/handoffs/al.md
+$TIDY done al >/dev/null
+check "'## Audit logging' is content, a real audit log is added" '[ "$(grep -c "^## Audit log$" .claude/handoffs/al.md)" -eq 1 ]'
+rm -rf .claude/handoffs/*
+
 echo "# session recap"
 RECAP="python3 $HOOKS/session-recap.py"
 P="$T/proj"; mkdir -p "$P"
