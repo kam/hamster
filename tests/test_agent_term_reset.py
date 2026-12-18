@@ -347,7 +347,8 @@ class AgentTermAutoReset(unittest.TestCase):
 
     def test_scratch_roots_default_and_ignored_entries(self):
         from unittest import mock
-        env = {k: v for k, v in os.environ.items() if k != "HAMSTER_SCRATCH_DIRS"}
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("HAMSTER_SCRATCH_DIRS", "DEV_LEAD_SCRATCH_DIRS")}
         with mock.patch.dict(os.environ, env, clear=True):
             mod = load_hook(AGENT_TERM_RESET, "agent_term_reset_scratch")
             self.assertTrue(mod.is_scratch("/tmp/x/clone"))
@@ -357,6 +358,11 @@ class AgentTermAutoReset(unittest.TestCase):
         with mock.patch.dict(os.environ, {"HAMSTER_SCRATCH_DIRS":
                                           os.pathsep.join(["sub", ".", "/", "/tmp"])}):
             mod = load_hook(AGENT_TERM_RESET, "agent_term_reset_scratch2")
+            self.assertEqual(mod.scratch_roots(), [os.path.realpath("/tmp")])
+        legacy = {k: v for k, v in os.environ.items() if k != "HAMSTER_SCRATCH_DIRS"}
+        legacy["DEV_LEAD_SCRATCH_DIRS"] = "/tmp"
+        with mock.patch.dict(os.environ, legacy, clear=True):
+            mod = load_hook(AGENT_TERM_RESET, "agent_term_reset_scratch3")
             self.assertEqual(mod.scratch_roots(), [os.path.realpath("/tmp")])
 
     def test_missing_cd_target_falls_back_to_cwd(self):
@@ -464,10 +470,11 @@ class NextCommand(unittest.TestCase):
 
     def next(self, env=None):
         from unittest import mock
-        base = {k: v for k, v in os.environ.items() if not k.startswith("HAMSTER_")}
+        base = {k: v for k, v in os.environ.items()
+                if not k.startswith("HAMSTER_") and k != "CLAUDE_PROJECT_DIR"}
         base.update({"CLAUDE_HOME": self.home, "HAMSTER_STATE": self.state}, **(env or {}))
-        with mock.patch.dict(os.environ, base, clear=True):
-            return load_hook(AGENT_TERM_RESET, "atr_next").next_command()
+        with mock.patch.dict(os.environ, base, clear=True):  # cwd: an empty dir, no project
+            return load_hook(AGENT_TERM_RESET, "atr_next").next_command(tempfile.mkdtemp())
 
     def put(self, path, data):
         with open(path, "w") as fh:
@@ -493,6 +500,58 @@ class NextCommand(unittest.TestCase):
         self.put(os.path.join(self.state, "config.json"), {"reset_next": "/hamster:standup"})
         self.assertEqual(self.next(), "/hamster:standup")
         self.assertEqual(self.next({"HAMSTER_RESET_NEXT": "/loop"}), "/loop")
+
+    def test_project_scope_enables_dev_lead_over_user_disable(self):
+        """Kam's setup: dev-lead off at user scope, on in the project."""
+        proj = tempfile.mkdtemp(prefix="hamster-proj-")
+        os.makedirs(os.path.join(proj, ".claude"))
+        self.put(os.path.join(self.home, "settings.json"),
+                 {"enabledPlugins": {"dev-lead@local-plugins": False}})
+        self.put(os.path.join(proj, ".claude", "settings.json"),
+                 {"enabledPlugins": {"dev-lead@local-plugins": True}})
+        self.assertEqual(self.next({"CLAUDE_PROJECT_DIR": proj}), "/next-task")
+        self.put(os.path.join(proj, ".claude", "settings.local.json"),
+                 {"enabledPlugins": {"dev-lead@local-plugins": False}})
+        self.assertEqual(self.next({"CLAUDE_PROJECT_DIR": proj}), "/standup")
+
+    def test_project_found_from_cwd_without_project_dir(self):
+        repo = Repo(branch="main")
+        sub = os.path.join(repo.dir, "src", "x")
+        os.makedirs(sub)
+        os.makedirs(os.path.join(repo.dir, ".claude"))
+        self.put(os.path.join(repo.dir, ".claude", "settings.json"),
+                 {"enabledPlugins": {"dev-lead@local-plugins": True}})
+        from unittest import mock
+        base = {k: v for k, v in os.environ.items()
+                if not k.startswith("HAMSTER_") and k != "CLAUDE_PROJECT_DIR"}
+        base.update({"CLAUDE_HOME": self.home, "HAMSTER_STATE": self.state})
+        with mock.patch.dict(os.environ, base, clear=True):
+            self.assertEqual(load_hook(AGENT_TERM_RESET, "atr_cwd").next_command(sub), "/next-task")
+
+    def test_armed_merge_message_names_project_next_command(self):
+        repo = Repo(branch="main")
+        os.makedirs(os.path.join(repo.dir, ".claude", "handoffs"))
+        self.put(os.path.join(repo.dir, ".claude", "settings.json"),
+                 {"enabledPlugins": {"dev-lead@local-plugins": True}})
+        bin_dir = tempfile.mkdtemp(prefix="hamster-fake-at-")
+        fake = os.path.join(bin_dir, "agent-term")
+        with open(fake, "w") as fh:
+            fh.write(FAKE_AGENT_TERM)
+        os.chmod(fake, 0o755)
+        log = os.path.join(bin_dir, "calls.log")
+        repo.git("checkout", "-q", "-b", "f")
+        add_file(repo, "f.txt")
+        repo.git("checkout", "-q", "main")
+        repo.git("merge", "-q", "--no-ff", "-m", "m", "f")
+        rc, _, err = run(AGENT_TERM_RESET, {"hook_event_name": "PostToolUse", "session_id": "s",
+                                            "cwd": repo.dir, "tool_input": {"command": "git merge f"}},
+                         env={"AGENT_TERM_SESSION": "x", "FAKE_AT_LOG": log,
+                              "PATH": bin_dir + os.pathsep + os.environ["PATH"],
+                              "HAMSTER_HANDOFF_DUE_DIR": tempfile.mkdtemp()})
+        self.assertEqual(rc, 2, err)
+        self.assertIn("then `/next-task`", err)
+        with open(log) as fh:
+            self.assertIn("/clear /next-task", fh.read())
 
     def test_garbage_values_ignored(self):
         self.put(os.path.join(self.state, "config.json"), {"reset_next": "rm -rf"})
