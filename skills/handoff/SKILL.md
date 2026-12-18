@@ -23,7 +23,7 @@ plain installer names it `/handoff`. The forms below use the short name.
 
 | Mode | Invoke | Does |
 |---|---|---|
-| write | `/handoff`, `/handoff <title>` | Create or update the active handoff for this branch |
+| write | `/handoff`, `/handoff <title>`, `/handoff <file> [— <summary>]` | Create or update the active handoff for this branch, or the named file |
 | resume | `/handoff resume`, `/handoff resume <branch>` | Read the handoff, validate it against the repo, propose the next action |
 | compact | `/handoff compact` | Fold history out of an oversized handoff; archive stale ones |
 | list | `/handoff list` | Active handoffs on every branch, newest first; `*` marks the one that loads |
@@ -44,7 +44,11 @@ plain installer names it `/handoff`. The forms below use the short name.
 
 ## Write mode
 
-1. **Find the active handoff.** List `.claude/handoffs/*.md` whose frontmatter has `status: active`
+1. **Find the active handoff.** When the first argument is an existing handoff path or file name
+   under `.claude/handoffs/` (a caller such as `/ship` that already knows which one), update that
+   file in place and skip the rest of this step: no supersede question, the other actives stay as
+   they are. A path that does not resolve to an `active` handoff is an error to report, not a
+   title. Otherwise list `.claude/handoffs/*.md` whose frontmatter has `status: active`
    and `branch:` equal to `git branch --show-current`. If one exists, **update it in place**: rewrite
    the body to current state and append an audit-log entry. Create a new file only when the task
    changed or no active file exists. When the branch already has an active handoff for a
