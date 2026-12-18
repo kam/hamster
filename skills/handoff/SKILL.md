@@ -23,7 +23,7 @@ plain installer names it `/handoff`. The forms below use the short name.
 
 | Mode | Invoke | Does |
 |---|---|---|
-| write | `/handoff`, `/handoff <title>` | Create or update the active handoff for this branch |
+| write | `/handoff`, `/handoff <title>`, `/handoff <file> [— <summary>]`, `/handoff new: <title> [— <summary>]` | Create or update the active handoff for this branch, or the named handoff file |
 | resume | `/handoff resume`, `/handoff resume <branch>` | Read the handoff, validate it against the repo, propose the next action |
 | compact | `/handoff compact` | Fold history out of an oversized handoff; archive stale ones |
 | list | `/handoff list` | Active handoffs on every branch, newest first; `*` marks the one that loads |
@@ -44,7 +44,15 @@ plain installer names it `/handoff`. The forms below use the short name.
 
 ## Write mode
 
-1. **Find the active handoff.** List `.claude/handoffs/*.md` whose frontmatter has `status: active`
+1. **Find the active handoff.** The first argument names a handoff file when it ends in `.md` or
+   contains `.claude/handoffs/`; anything else is a title. A named file (a caller such as `/ship`
+   that already knows which one) must be a top-level `.claude/handoffs/*.md` with `status: active`,
+   else report the error; never `archive/`. Update it in place and skip the rest of this step: no
+   supersede question, the other actives stay as they are. When its `branch:` is not the current
+   branch and that branch is merged into `HEAD` (`git merge-base --is-ancestor <branch> HEAD`, or
+   the branch no longer exists), set `branch:` to the current branch so the loader still finds it.
+   Args `new: <title> [— <summary>]` mean the caller already chose a new handoff: create it and
+   keep the others active without asking. In both named forms, text after `—` is the summary. Otherwise list `.claude/handoffs/*.md` whose frontmatter has `status: active`
    and `branch:` equal to `git branch --show-current`. If one exists, **update it in place**: rewrite
    the body to current state and append an audit-log entry. Create a new file only when the task
    changed or no active file exists. When the branch already has an active handoff for a
