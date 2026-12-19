@@ -6,6 +6,8 @@ created: <YYYY-MM-DDTHH:MM>
 updated: <YYYY-MM-DDTHH:MM>
 next_action: <one executable line>
 tasks_file: <docs/prd/<name>.tasks.md, or omit>
+spec: <spec/<stem>, or omit without Navigator>
+tasks: <task/<stem>, task/<stem>: open tasks only, or omit without Navigator>
 ---
 
 # Handoff: <title>
