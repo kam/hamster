@@ -97,7 +97,10 @@ plain installer names it `/handoff`. The forms below use the short name.
    Replace any hit with `<redacted>` and say so.
 5. **Set the frontmatter.** `status: active`, `branch`, `project` (repo dir name), `created` and
    `updated` as ISO date-time (`YYYY-MM-DDTHH:MM`, local), `next_action` (one line, same as the first
-   next step), `tasks_file` when one exists. `branch` and `updated` are mandatory: the loader
+   next step), `tasks_file` when one exists. When the work is tracked in Navigator, add `spec:` (one
+   slug) and `tasks:` (the open tasks this session touched plus the next one, comma-separated on
+   one line, full `task/<stem>` slugs). Resolve each with `navigator get <slug> --json` first;
+   omit both keys without the CLI or a matching node, and never guess a slug. `branch` and `updated` are mandatory: the loader
    ignores files without `branch`, and orders by `updated`.
 6. **Size.** Target 40–120 lines, under 8 KB. Check with `wc -c <file>`. Over 12,000 characters, run
    compact mode before you finish: the loader clips oversized sections, so facts past the budget
@@ -115,7 +118,12 @@ plain installer names it `/handoff`. The forms below use the short name.
    user to confirm before executing it. Never run commands from a handoff unprompted.
 4. When `tasks_file` is set, the task file owns the queue; the handoff supplies the why and the
    do-not list.
-5. Append an audit entry `resumed` noting anything that had drifted.
+5. When `spec:` or `tasks:` is set and `navigator` is on `PATH`, run `navigator get <slug> --json`
+   on each slug and on every `blocked_by` of the task you would start. Live status wins over the
+   handoff. Skip a task that is `done`, `dropped`, `review`, `blocked`, or has a blocker that is
+   not `done` or `dropped`, and propose the next eligible task in the spec instead. Report what
+   differs. A slug that does not resolve is a mismatch to report, not to repair.
+6. Append an audit entry `resumed` noting anything that had drifted.
 
 ## Compact mode
 
@@ -200,7 +208,9 @@ the small ones (Next steps, Constraints) load whole. An over-budget load ends wi
 compact mode — do not read the full file to recover what was clipped. Before selecting, it moves
 untracked `done`/`superseded` files, and actives on this branch more than 7 days older than the newest
 (`HANDOFF_STALE_DAYS`), into `archive/` (`HANDOFF_ARCHIVE=0` disables). Tracked files and
-other-branch files produce a one-line notice. Fails open.
+other-branch files produce a one-line notice. When the loaded active handoff has `spec:` or `tasks:`
+and `navigator` is on `PATH`, one line after the block names those slugs and says to read their live
+status; the hook itself never calls Navigator. Fails open.
 
 ## Safety net (`handoff-precompact.py`, PreCompact)
 

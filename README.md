@@ -94,7 +94,9 @@ A rewrite is emitted as PreToolUse `updatedInput`; Claude sees the rule's messag
 
 You do not need Navigator. Navigator is the author's markdown store for tasks, specs and lessons, and it is not yet public. Every Navigator step needs the `navigator` CLI and is skipped without it: project lessons go to the repo's `docs/solutions/`, user and feedback lessons to Claude Code auto-memory, `/hamster:standup` reports from the handoff and git log, and `/handoff done` skips the session record.
 
-When the `navigator` CLI is on `PATH`, hamster reads and writes cross-project lessons as `solutions` nodes and session records as `sessions` nodes: the retro lists matching solutions as "already recorded", `/handoff done` files a session node, `/hamster:promote` back-links the node with `promoted_to`, and session start shows this repo's earlier lessons. Nothing writes the vault markdown directly.
+When the `navigator` CLI is on `PATH`, hamster reads and writes cross-project lessons as `solutions` nodes and session records as `sessions` nodes: the retro lists matching solutions as "already recorded", `/handoff done` files a session node, `/hamster:promote` back-links the node with `promoted_to`, and session start shows this repo's earlier lessons. A handoff can name its `spec:` and `tasks:`; the loader then tells the fresh session to read their live status before it proposes a task. Nothing writes the vault markdown directly.
+
+`python3 tests/recovery_drill.py` checks that a fresh session finds its place from disk: a stale handoff, a missing one, and a blocked dependency, each in a throwaway repo and store. It calls the API (capped at $1 a scenario, `--max-cost` changes it), so `/hamster:test` leaves it out.
 
 `/hamster:standup` reads the repo's `task` nodes to orient a session and writes none: hamster owns session state and lessons, not work state. Claiming a task belongs to the workflow that gates the work (dev-lead's `/next-task` in a code repo); elsewhere the stand-up prints the one `navigator update` line and leaves it to you.
 
