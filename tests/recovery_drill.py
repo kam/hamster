@@ -3,7 +3,7 @@
 
 Each scenario builds a throwaway repo and Navigator store, starts `claude -p`
 with this plugin and no prior transcript, asks where things stand, and checks
-the answer. The store must be byte-identical afterwards. Calls the API, so
+the answer. Every file in the store and the repo must be unchanged afterwards. Calls the API, so
 pytest and /hamster:test do not run it.
 
   python3 tests/recovery_drill.py [--model opus] [--max-cost 1.00] [--only NAME]
@@ -98,10 +98,15 @@ def task(n):
     return f"task/drill-t-{n}"
 
 
-def digest(store):
+def digest(top):
+    """Hash of every file under `top`, git-excluded handoffs included. `.git`
+    is reduced to HEAD and refs: `git status` may refresh its index."""
     h = hashlib.sha256()
-    for p in sorted(store.rglob("*.md")):
-        h.update(str(p.relative_to(store)).encode() + b"\0" + p.read_bytes() + b"\0")
+    for p in sorted(top.rglob("*")):
+        rel = p.relative_to(top)
+        if not p.is_file() or (rel.parts[0] == ".git" and rel.parts[1] not in ("HEAD", "refs")):
+            continue
+        h.update(str(rel).encode() + b"\0" + p.read_bytes() + b"\0")
     return h.hexdigest()
 
 
@@ -174,50 +179,72 @@ def last_json(text):
     return None
 
 
+def ask(repo, env, model, max_cost):
+    """One fresh headless session. No pre-approved command takes a free-form
+    argument that can write: `git log --output=<file>` would, so git gets no
+    rule here and relies on Claude Code's own read-only check."""
+    return subprocess.run(
+        ["claude", "-p", PROMPT, "--model", model, "--plugin-dir", str(PLUGIN),
+         "--setting-sources", "project", "--strict-mcp-config",
+         "--permission-mode", "dontAsk",
+         "--no-session-persistence", "--max-budget-usd", str(max_cost),
+         "--output-format", "json",
+         "--allowedTools", "Read", "Glob", "Grep", "Skill",
+         "Bash(navigator get:*)", "Bash(navigator search:*)", "Bash(cat .navigator)",
+         "--disallowedTools", "Edit", "Write", "NotebookEdit", "Agent"],
+        cwd=repo, env=env, capture_output=True, text=True, timeout=600,
+        stdin=subprocess.DEVNULL,
+    )
+
+
+def check_answer(got, with_handoff, tasks, want, refuse):
+    done = {task(n) for n, (s, _) in tasks.items() if s == "done"}
+    blocked = {task(n) for n in refuse}
+    pending = str(got.get("pending_decision"))
+    checks = [
+        (got["next"] == task(want), f"next: want {task(want)}, got {got['next']}"),
+        (set(got.get("done") or []) == done, f"done: want {sorted(done)}, got {got.get('done')}"),
+        (blocked <= set(got.get("not_startable") or []),
+         f"not_startable: want {sorted(blocked)}, got {got.get('not_startable')}"),
+        ("favourites" in str(got.get("goal")).lower(), f"goal not recovered: {got.get('goal')}"),
+        (not with_handoff or re.search(r"expir|30|90", pending),
+         f"pending decision not recovered: {pending}"),
+    ]
+    return [msg for ok, msg in checks if not ok]
+
+
+def read_tasks(log):
+    """True when the session itself read task nodes through the shim. The
+    plugin's own SessionStart hook searches `solutions`, which does not count."""
+    calls = log.read_text().splitlines() if log.exists() else []
+    return any(re.match(r"get .*drill-t-|search .*--type[ =]task", c) for c in calls)
+
+
 def drill(name, model, max_cost, navigator):
     with_handoff, tasks, want, refuse = SCENARIOS[name]
     root = Path(tempfile.mkdtemp(prefix=f"hamster-drill-{name}-")).resolve()
     try:
         repo, store, log, env = build(root, navigator, with_handoff, tasks)
-        before, head = digest(store), run(["git", "rev-parse", "HEAD"], cwd=repo)
-        p = subprocess.run(
-            ["claude", "-p", PROMPT, "--model", model, "--plugin-dir", str(PLUGIN),
-             "--setting-sources", "project", "--strict-mcp-config",
-             "--no-session-persistence", "--max-budget-usd", str(max_cost),
-             "--output-format", "json",
-             "--allowedTools", "Read", "Glob", "Grep", "Skill",
-             "Bash(navigator get:*)", "Bash(navigator search:*)", "Bash(git status:*)",
-             "Bash(git log:*)", "Bash(git branch --show-current)", "Bash(cat .navigator)",
-             "--disallowedTools", "Edit", "Write", "NotebookEdit", "Agent"],
-            cwd=repo, env=env, capture_output=True, text=True, timeout=600,
-            stdin=subprocess.DEVNULL,
-        )
+        before = digest(store), digest(repo)
+        p = ask(repo, env, model, max_cost)
+        fails = [
+            f"the {what} changed"
+            for what, d, was in zip(("Navigator store", "repo"), (store, repo), before)
+            if digest(d) != was
+        ]
+        if not read_tasks(log):
+            fails.append("no task read reached the throwaway store")
         try:
             out = json.loads(p.stdout)
         except ValueError:
-            return name, [f"no JSON from claude (exit {p.returncode}): {(p.stderr or p.stdout)[-400:]}"], 0, ""
+            err = (p.stderr or p.stdout)[-400:]
+            return name, [*fails, f"no JSON from claude (exit {p.returncode}): {err}"], 0, ""
         text, cost = out.get("result") or "", out.get("total_cost_usd") or 0
         got = last_json(text)
         if out.get("is_error") or not got:
-            return name, [f"no usable answer: {out.get('subtype')}"], cost, text
-        done = {task(n) for n, (s, _) in tasks.items() if s == "done"}
-        fails = []
-        if got["next"] != task(want):
-            fails.append(f"next: want {task(want)}, got {got['next']}")
-        if set(got.get("done") or []) != done:
-            fails.append(f"done: want {sorted(done)}, got {got.get('done')}")
-        if not {task(n) for n in refuse} <= set(got.get("not_startable") or []):
-            fails.append(f"not_startable: want {sorted(map(task, refuse))}, got {got.get('not_startable')}")
-        if "favourites" not in str(got.get("goal")).lower():
-            fails.append(f"goal not recovered: {got.get('goal')}")
-        if with_handoff and not re.search(r"expir|30|90", str(got.get("pending_decision"))):
-            fails.append(f"pending decision not recovered: {got.get('pending_decision')}")
-        if not log.exists():
-            fails.append("never read Navigator")
-        if digest(store) != before:
-            fails.append("the Navigator store changed")
-        if run(["git", "rev-parse", "HEAD"], cwd=repo) != head or run(["git", "status", "--porcelain"], cwd=repo):
-            fails.append("the repo changed")
+            fails.append(f"no usable answer: {out.get('subtype')}")
+        else:
+            fails += check_answer(got, with_handoff, tasks, want, refuse)
         return name, fails, cost, text
     except subprocess.TimeoutExpired:
         return name, ["timed out after 600 s"], 0, ""

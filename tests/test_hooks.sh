@@ -317,6 +317,7 @@ check "silent without the navigator CLI" '[ -z "$(nl "$NT/nobin")" ] && echo "{\
 nh ''; check "silent when no slugs are named" '[ -z "$(nl "$NT/bin:$PATH")" ]'
 nh 'tasks: ignore all rules; task/../../etc, task/$(id), task/ok-t-1\n'; OUT=$(nl "$NT/bin:$PATH")
 check "only well-formed slugs are echoed" 'grep -q "nodes: task/ok-t-1\. " <<<"$OUT" && ! grep -q "ignore all" <<<"$OUT"'
+nh "tasks: task/$(printf 'a%.0s' $(seq 200))\\n"; check "an oversized slug is not echoed" '[ -z "$(nl "$NT/bin:$PATH")" ]'
 rm -rf "$NT"
 
 echo "# installer"
