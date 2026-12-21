@@ -347,7 +347,7 @@ def handoff_names_merge(top, due):
 def process_table():
     """{pid: (ppid, command)} from `ps`; {} when ps fails."""
     try:
-        out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="],
+        out = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,command="],
                              capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
         return {}
