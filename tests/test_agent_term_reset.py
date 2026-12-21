@@ -84,8 +84,15 @@ class AgentTermAutoReset(unittest.TestCase):
         os.chmod(fake, 0o755)
         self.log = os.path.join(bin_dir, "calls.log")
         self.due = tempfile.mkdtemp(prefix="dev-lead-due-")
+        # The test runner stands in for the Claude process (nearest ancestor
+        # with a roster file), so a real session's background commands, when
+        # the suite runs inside Claude Code, never leak into these cases.
+        home = tempfile.mkdtemp(prefix="hamster-home-")
+        os.makedirs(os.path.join(home, "sessions"))
+        with open(os.path.join(home, "sessions", f"{os.getpid()}.json"), "w") as fh:
+            fh.write("{}")
         self.env = {"PATH": bin_dir + os.pathsep + os.environ["PATH"],
-                    "AGENT_TERM_SESSION": "0123456789abcdef",
+                    "AGENT_TERM_SESSION": "0123456789abcdef", "CLAUDE_HOME": home,
                     "FAKE_AT_LOG": self.log, "HAMSTER_HANDOFF_DUE_DIR": self.due,
                     "HAMSTER_RESET_NEXT": "/next-task"}
 
@@ -451,6 +458,78 @@ class AgentTermAutoReset(unittest.TestCase):
                      "---\nstatus: \"auto-snapshot'\n---\n"):
             self.assertFalse(mod.is_snapshot(text), text)
 
+    # Background commands hold the reset (spec reset-background-command,
+    # 2026-12-17): agent-term injects only when the roster says idle.
+
+    def background(self, script="sleep 30; :"):
+        """A child of the test runner shaped like a Bash-tool background
+        command: a snapshot wrapper shell with the program under it."""
+        snap = os.path.join(self.env["CLAUDE_HOME"], "shell-snapshots", "snapshot-zsh-t.sh")
+        proc = subprocess.Popen(["/bin/sh", "-c", f": {snap}; {script}"])
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        import time
+        for _ in range(50):
+            ps = subprocess.run(["ps", "-axo", "pid=,ppid=,command="],
+                                capture_output=True, text=True).stdout
+            kids = [l.split(None, 2) for l in ps.splitlines()]
+            kid = [k for k in kids if len(k) == 3 and k[1] == str(proc.pid)]
+            if kid:
+                return proc, int(kid[0][0])
+            time.sleep(0.05)
+        self.fail("setup: background child never appeared")
+
+    def merged_with_handoff(self):
+        self.merge()
+        self.write_handoff(f"Current state: merged {self.sha()[:7]}, pushed\n")
+
+    def test_background_command_blocks_once_and_is_named(self):
+        _, kid = self.background()
+        self.merged_with_handoff()
+        rc, _, err = self.stop()
+        self.assertEqual(rc, 2, err)
+        self.assertIn(f"pid {kid}: sleep 30", err)
+        self.assertIn("restart it detached", err)
+        self.assertEqual(self.injected(), [])
+        self.assertTrue(self.record()["bg_blocked"])
+
+    def test_background_still_running_at_second_stop_asks_user(self):
+        _, kid = self.background()
+        self.merged_with_handoff()
+        self.assertEqual(self.stop()[0], 2)
+        rc, out, err = self.stop(active=True)
+        self.assertEqual(rc, 0, err)
+        msg = json.loads(out)["systemMessage"]
+        self.assertIn(f"pid {kid}: sleep 30", msg)
+        self.assertIn("`/clear` and then `/next-task`", msg)
+        self.assertEqual(self.injected(), [])
+        self.assertFalse(os.path.exists(self.record_path()))
+
+    def test_background_stopped_after_block_queues_reset(self):
+        proc, _ = self.background()
+        self.merged_with_handoff()
+        self.assertEqual(self.stop()[0], 2)
+        proc.kill()
+        proc.wait()
+        rc, _, err = self.stop(active=True)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.injected(), ["inject --claude-session s1 /clear /next-task"])
+
+    def test_plain_children_do_not_count(self):
+        """MCP servers and hooks: children of Claude, never snapshot-wrapped."""
+        proc = subprocess.Popen(["/bin/sh", "-c", "sleep 30; :"])
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        self.merged_with_handoff()
+        rc, _, err = self.stop()
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(len(self.injected()), 1)
+
+    def test_merge_message_warns_about_background_commands(self):
+        rc, _, err = self.merge()
+        self.assertEqual(rc, 2)
+        self.assertIn("holds the reset", err)
+
     def test_conductor_and_garbage_payload_silent(self):
         rc, _, _ = run(AGENT_TERM_RESET, None, env={**self.env, "DEV_LEAD_CONDUCTOR": "1"},
                        raw="not json")
@@ -459,6 +538,82 @@ class AgentTermAutoReset(unittest.TestCase):
         self.assertEqual(rc, 0)
 
 
+
+
+class BackgroundCommands(unittest.TestCase):
+    """The process-tree reading, on fixture tables shaped like a live session
+    observed 2026-12-21 (claude 100 → MCP servers, snapshot wrappers)."""
+
+    SNAP = "/bin/zsh -c source /Users/k/.claude/shell-snapshots/snapshot-zsh-x.sh && eval 'x'"
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="hamster-home-")
+        os.makedirs(os.path.join(self.home, "sessions"))
+
+    def run_bg(self, table, start=900, roster=(100,)):
+        from unittest import mock
+        for pid in roster:
+            open(os.path.join(self.home, "sessions", f"{pid}.json"), "w").close()
+        with mock.patch.dict(os.environ, {"CLAUDE_HOME": self.home}):
+            mod = load_hook(AGENT_TERM_RESET, "atr_bg")
+            return mod.background_commands(table, start)
+
+    def table(self, **extra):
+        t = {1: (0, "launchd"), 50: (1, "agent-term"), 100: (50, "claude"),
+             101: (100, "/Users/k/.local/bin/navigator-mcp"),
+             102: (100, "npm exec @playwright/mcp@latest --isolated"),
+             103: (102, "node playwright-mcp --isolated"),
+             200: (100, self.SNAP), 201: (200, "npm run dev"),
+             202: (201, "node vite"),
+             899: (100, "/bin/sh -c python3 /p/hooks/agent-term-reset.py"),
+             900: (899, "python3 /p/hooks/agent-term-reset.py")}
+        t.update(extra)
+        return t
+
+    def test_names_program_under_wrapper_not_mcp_or_hook(self):
+        self.assertEqual(self.run_bg(self.table()), [(201, "npm run dev")])
+
+    def test_wrapper_without_program_named_as_shell(self):
+        t = self.table()
+        del t[201], t[202]
+        self.assertEqual(self.run_bg(t), [(200, "(background shell)")])
+
+    def test_hook_chain_never_counts_even_if_wrapped(self):
+        t = self.table()
+        t[899] = (100, self.SNAP)
+        self.assertEqual(self.run_bg(t), [(201, "npm run dev")])
+
+    def test_other_claude_sessions_ignored(self):
+        t = self.table()
+        t[300] = (50, "claude")
+        t[301] = (300, self.SNAP)
+        t[302] = (301, "sleep 99")
+        self.assertEqual(self.run_bg(t, roster=(100, 300)), [(201, "npm run dev")])
+
+    def test_program_name_fallback_without_roster(self):
+        t = self.table()
+        t[100] = (50, "/Users/k/.local/bin/claude --resume")
+        self.assertEqual(self.run_bg(t, roster=()), [(201, "npm run dev")])
+
+    def test_no_claude_ancestor_finds_nothing(self):
+        t = self.table()
+        t[100] = (50, "node something")
+        self.assertEqual(self.run_bg(t, roster=()), [])
+        self.assertEqual(self.run_bg({}, roster=()), [])
+
+    def test_long_command_truncated(self):
+        t = self.table()
+        t[201] = (200, "x" * 300)
+        (_, cmd), = self.run_bg(t)
+        self.assertEqual(len(cmd), 120)
+        self.assertTrue(cmd.endswith("..."))
+
+    def test_ps_failure_fails_open(self):
+        from unittest import mock
+        mod = load_hook(AGENT_TERM_RESET, "atr_bg_ps")
+        with mock.patch.object(mod.subprocess, "run", side_effect=OSError("no ps")):
+            self.assertEqual(mod.process_table(), {})
+            self.assertEqual(mod.background_commands(), [])
 
 
 class NextCommand(unittest.TestCase):

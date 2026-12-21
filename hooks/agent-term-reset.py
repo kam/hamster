@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""agent-term auto-reset after a merge — hamster (0.14.0; dev-lead 0.20–0.37).
+"""agent-term auto-reset after a merge — hamster (0.14.0, background-command hold 0.15.1; dev-lead 0.20–0.37).
 
 When the session runs in an agent-term tab with auto-reset armed, every merge
 onto main/master/production ends with agent-term typing `/clear` and the next
@@ -33,6 +33,12 @@ Two events, dispatched on `hook_event_name`:
     naming its SHA queues `agent-term inject /clear <next>`. Without one,
     block the stop once to get it written; the retry goes through. If
     agent-term refuses the inject, block once to ask the user instead.
+    Before queueing, look for the session's running background commands
+    (programs under a shell-snapshot wrapper owned by the Claude process):
+    while one runs, the roster status reads `shell`, agent-term counts the
+    tab busy and the inject expires unseen. Block once naming each (pid,
+    command); if one still runs at the next stop, queue nothing and tell
+    the user (systemMessage) to run `/clear` and the next command.
 
 Records: ~/.claude/hamster/handoff-due/<session>.json (HAMSTER_HANDOFF_DUE_DIR).
 HAMSTER_RESET=0 disables; silent under DEV_LEAD_CONDUCTOR=1 (a conductor
@@ -75,8 +81,15 @@ MERGED = (
     "Then finish with a short report and end the turn. Do not ask the user "
     "to `/clear` and do not start the next task: once you stop, agent-term "
     "types `/clear` and then `{next}` in this tab, and the handoff "
-    "reloads in the fresh session."
+    "reloads in the fresh session. A background command of yours still "
+    "running (a dev server, a Monitor) keeps the tab busy and holds the "
+    "reset: stop it before you end the turn."
 )
+
+# The Bash tool runs every command, background ones included, through a
+# wrapper shell that sources Claude's shell snapshot. MCP servers and hooks
+# are children of the Claude process too, but never through this wrapper.
+SNAPSHOT_SHELL = "/shell-snapshots/snapshot-"
 
 
 def git(args, cwd):
@@ -331,6 +344,73 @@ def handoff_names_merge(top, due):
     return False
 
 
+def process_table():
+    """{pid: (ppid, command)} from `ps`; {} when ps fails."""
+    try:
+        out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="],
+                             capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    table = {}
+    for line in out.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            table[int(parts[0])] = (int(parts[1]), parts[2] if len(parts) > 2 else "")
+    return table
+
+
+def claude_pid(table, start):
+    """The Claude process above `start`: the first ancestor with a roster
+    file (~/.claude/sessions/<pid>.json), else one whose program is `claude`."""
+    sessions = os.path.join(claude_home(), "sessions")
+    pid, named = start, None
+    for _ in range(32):
+        if pid not in table or pid <= 1:
+            break
+        if pid != start:
+            if os.path.exists(os.path.join(sessions, f"{pid}.json")):
+                return pid
+            words = table[pid][1].split()
+            if named is None and words and os.path.basename(words[0]) == "claude":
+                named = pid
+        pid = table[pid][0]
+    return named
+
+
+def background_commands(table=None, start=None):
+    """[(pid, command)] for the session's running background commands: the
+    programs under each snapshot wrapper shell the Claude process owns (the
+    wrapper itself when it has none). The Stop hook runs with no foreground
+    Bash command, so every wrapper left is a background one."""
+    table = process_table() if table is None else table
+    start = os.getpid() if start is None else start
+    owner = claude_pid(table, start)
+    if owner is None:
+        return []
+    mine, pid = set(), start  # this hook's own chain never counts
+    while pid in table and pid not in mine:
+        mine.add(pid)
+        pid = table[pid][0]
+    found = []
+    for wrapper, (ppid, cmd) in sorted(table.items()):
+        if ppid != owner or wrapper in mine or SNAPSHOT_SHELL not in cmd:
+            continue
+        kids = [(p, c) for p, (pp, c) in sorted(table.items()) if pp == wrapper]
+        found += kids or [(wrapper, "(background shell)")]
+    return [(p, c if len(c) <= 120 else c[:117] + "...") for p, c in found]
+
+
+def remember(path, due):
+    """Rewrite the due record; False when it cannot be written (then the hook
+    must not block, or it could block every stop)."""
+    try:
+        with open(path, "w") as fh:
+            json.dump(due, fh)
+        return True
+    except OSError:
+        return False
+
+
 def queue_reset(session_id):
     try:
         return subprocess.run(
@@ -358,6 +438,28 @@ def on_stop(data):
         return
     top, short = due.get("top") or "", (due.get("sha") or "")[:7]
     if top and handoff_names_merge(top, due):
+        try:
+            running = background_commands()
+        except Exception:
+            running = []  # fail open: today's reset
+        if running:
+            if not due.get("bg_blocked") and remember(path, {**due, "bg_blocked": True}):
+                names = "\n".join(f"  - pid {p}: {c}" for p, c in running)
+                print("hamster auto-reset — the handoff is written, but a background "
+                      "command of yours is still running, so the tab stays busy and "
+                      f"agent-term will never type `/clear` → `{next_command()}`:\n"
+                      f"{names}\n"
+                      "Stop each one (TaskStop, or `kill <pid>`). If the user still "
+                      "needs it, restart it detached (`nohup <command> > <log> 2>&1 &`) "
+                      "so it is no longer yours. Then end the turn.", file=sys.stderr)
+                sys.exit(2)
+            os.remove(path)
+            print(json.dumps({"systemMessage": (
+                "hamster auto-reset held: a background command is still running "
+                f"({'; '.join(f'pid {p}: {c}' for p, c in running)}), so agent-term "
+                f"cannot reset this tab. Run `/clear` and then `{next_command()}` "
+                "yourself; the handoff reloads on session start.")}))
+            return
         os.remove(path)
         if queue_reset(session):
             return
