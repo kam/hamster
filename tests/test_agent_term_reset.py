@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HOOKS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "hooks")
@@ -88,6 +89,7 @@ class AgentTermAutoReset(unittest.TestCase):
         # with a roster file), so a real session's background commands, when
         # the suite runs inside Claude Code, never leak into these cases.
         home = tempfile.mkdtemp(prefix="hamster-home-")
+        self.addCleanup(shutil.rmtree, home, True)
         os.makedirs(os.path.join(home, "sessions"))
         with open(os.path.join(home, "sessions", f"{os.getpid()}.json"), "w") as fh:
             fh.write("{}")
@@ -468,7 +470,6 @@ class AgentTermAutoReset(unittest.TestCase):
         proc = subprocess.Popen(["/bin/sh", "-c", f": {snap}; {script}"])
         self.addCleanup(proc.wait)
         self.addCleanup(proc.kill)
-        import time
         for _ in range(50):
             ps = subprocess.run(["ps", "-axo", "pid=,ppid=,command="],
                                 capture_output=True, text=True).stdout
@@ -548,6 +549,7 @@ class BackgroundCommands(unittest.TestCase):
 
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="hamster-home-")
+        self.addCleanup(shutil.rmtree, self.home, True)
         os.makedirs(os.path.join(self.home, "sessions"))
 
     def run_bg(self, table, start=900, roster=(100,)):

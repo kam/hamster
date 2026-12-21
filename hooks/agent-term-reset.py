@@ -449,11 +449,18 @@ def on_stop(data):
                       "command of yours is still running, so the tab stays busy and "
                       f"agent-term will never type `/clear` → `{next_command()}`:\n"
                       f"{names}\n"
-                      "Stop each one (TaskStop, or `kill <pid>`). If the user still "
-                      "needs it, restart it detached (`nohup <command> > <log> 2>&1 &`) "
-                      "so it is no longer yours. Then end the turn.", file=sys.stderr)
+                      "Stop each with TaskStop on its background task, which ends "
+                      "the whole tree; `kill <pid>` can orphan the program's own "
+                      "children. One that belongs to a running subagent: wait for "
+                      "the agent, or TaskStop the agent, never kill its pid. If the "
+                      "user still needs a command, restart it detached (`nohup "
+                      "<command> > <log> 2>&1 &`) so it is no longer yours. Then end "
+                      "the turn.", file=sys.stderr)
                 sys.exit(2)
-            os.remove(path)
+            try:
+                os.remove(path)
+            except OSError:
+                pass  # the user still gets the message
             print(json.dumps({"systemMessage": (
                 "hamster auto-reset held: a background command is still running "
                 f"({'; '.join(f'pid {p}: {c}' for p, c in running)}), so agent-term "
