@@ -124,7 +124,10 @@ def test_last_call_reads_past_a_huge_trailing_line(env):
 
 @pytest.mark.parametrize("model, price", [
     ("claude-opus-5-5", 5.0),
+    ("claude-opus-5-6", 5.0),
     ("claude-opus-5", 6.25),
+    ("claude-opus-4-8", 6.25),
+    ("claude-sonnet-5-6", 2.5),
     ("claude-fable-5-1", 12.5),
     ("claude-fable-5-2", 10.0),
     ("claude-haiku-5-5", 0.125),
