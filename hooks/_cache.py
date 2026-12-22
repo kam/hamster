@@ -9,18 +9,23 @@ helper fails soft: unreadable input yields None, never an exception.
 import datetime as dt
 import json
 import os
+import re
 
 # $/M 5-minute cache-write tokens, list price. First substring match wins.
-# "opus-5-" is Opus 5.5 and later ($4 input); "claude-opus-5" has no trailing dash.
-WRITE_PRICE = {"fable-5-2": 10.0, "fable": 12.5, "opus-5-": 5.0, "opus": 6.25, "sonnet": 2.5,
+WRITE_PRICE = {"fable-5-2": 10.0, "fable": 12.5, "opus": 6.25, "sonnet": 2.5,
                "haiku-5-5": 0.125, "haiku": 1.25}
 # Haiku 5.5 bills a prompt over 100k tokens at 5x (cache write $0.625/M).
 TIERED = {"haiku-5-5": (100_000, 0.625)}
+# Opus 5.5 and 5.6 list at $4 input ($5 write). A minor version is one digit, so a dated or
+# Bedrock Opus 5 ID (opus-5-20260301, opus-5-v1:0) stays at the old rate. Recheck at each release.
+_OPUS_5X = re.compile(r"opus-5-[1-9](?!\d)")
 _TAIL_STEPS = (400_000, 4_000_000)  # one image line can exceed the first window
 
 
 def write_price(model, tokens=0):
     model = model or ""
+    if _OPUS_5X.search(model):
+        return 5.0
     for key, price in WRITE_PRICE.items():
         if key in model:
             cut, over = TIERED.get(key, (None, price))
