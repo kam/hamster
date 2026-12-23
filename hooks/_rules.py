@@ -23,7 +23,9 @@ flags ("i" for case-insensitive; "q" blanks quoted strings before matching, but
 only when every command in the call is a bare read-only one — grep, rg, echo,
 printf, head, tail, wc, uniq, cut, tr — so a verb inside a grep pattern or a message
 does not fire; anything else matches raw), source, created (defaults to the file's
-mtime date), note, keep (true = never a prune candidate), and `when` — an
+mtime date), note, keep (true = never a prune candidate), unless_zsh_option (skip
+the rule when the newest ~/.claude/shell-snapshots file, or the newest in
+$HAMSTER_SHELL_SNAPSHOT_DIR, has the line `setopt <option>`), and `when` — an
 optional gate checked after the pattern, all keys AND-ed:
   files_exist: ["Gemfile"]        any listed file exists at the git toplevel (language/stack check)
   path_glob:   "app/**/*.rb"      the tool's file_path matches (Edit/Write only; `*` stops at `/`,
@@ -284,6 +286,9 @@ def validate(rule):
         for g in template_groups(rule["replace"]):
             if (isinstance(g, int) and g > rx.groups) or (isinstance(g, str) and g not in rx.groupindex):
                 problems.append(f"replace names group {g!r}, which the pattern does not have")
+    option = rule.get("unless_zsh_option")
+    if option is not None and not (isinstance(option, str) and re.fullmatch(r"[a-z0-9]+", option)):
+        problems.append("unless_zsh_option must be an option name as `setopt` lists it (e.g. nonomatch)")
     when = rule.get("when")
     if when is not None:
         if not isinstance(when, dict):
@@ -596,6 +601,31 @@ def when_ok(rule, tool_input, ctx):
     return True
 
 
+def shell_options():
+    """Options the Bash tool's zsh runs with, from the newest shell snapshot
+    (the file each call sources; the hook's own environment carries none).
+    Empty on any error, so a rule applies when nothing is known."""
+    try:
+        d = os.environ.get("HAMSTER_SHELL_SNAPSHOT_DIR")
+        d = Path(d) if d else Path.home() / ".claude" / "shell-snapshots"
+        newest = max((p for p in d.iterdir() if p.is_file()), key=lambda p: p.stat().st_mtime)
+        lines = newest.read_text(encoding="utf-8", errors="replace").splitlines()
+        return {ln.strip()[len("setopt "):] for ln in lines if ln.strip().startswith("setopt ")}
+    except Exception:
+        return set()
+
+
+def option_set(rule, ctx):
+    """True when the shell has the rule's `unless_zsh_option`; the snapshot is
+    read once per `ctx`, and only for a rule that carries the key."""
+    option = rule.get("unless_zsh_option")
+    if not option:
+        return False
+    if "shell_options" not in ctx:
+        ctx["shell_options"] = shell_options()
+    return option in ctx["shell_options"]
+
+
 def evaluate(rules, tool_name, tool_input, ctx=None):
     """[(rule, effective_action)] for every rule that fires."""
     hits = []
@@ -604,7 +634,7 @@ def evaluate(rules, tool_name, tool_input, ctx=None):
         text = rule_input(rule, tool_name, tool_input)
         if text is None or not matches(rule, text):
             continue
-        if not when_ok(rule, tool_input, ctx):
+        if not when_ok(rule, tool_input, ctx) or option_set(rule, ctx):
             continue
         hits.append((rule, rule["_effective"]))
     return hits

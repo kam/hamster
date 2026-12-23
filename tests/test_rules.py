@@ -15,6 +15,8 @@ CLI = ROOT / "scripts" / "rules.py"
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("HAMSTER_STATE", str(tmp_path / "state"))
     monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(ROOT))
+    # absent unless a test writes it: this machine's real snapshots must not leak in
+    monkeypatch.setenv("HAMSTER_SHELL_SNAPSHOT_DIR", str(tmp_path / "shell-snapshots"))
     monkeypatch.chdir(tmp_path)  # not a git repo → no project scope
     return tmp_path
 
@@ -723,3 +725,98 @@ def test_rewrite_refuses_nested_substitution_quotes(env):
     # an unquoted substitution still rewrites
     r = guard("Bash", {"command": "echo $(grep -r --include=*.md foo .)"})
     assert json.loads(r.stdout)["hookSpecificOutput"]["updatedInput"]["command"] == 'echo $(grep -r --include="*.md" foo .)'
+
+
+# ---- unless_zsh_option (0.16.0) -----------------------------------------------
+
+GLOB_RULE = json.loads((ROOT / "tests" / "fixtures" / "rewrite-rules" / "unquoted-include-glob.json").read_text())
+GLOB_CMD = "grep -rn --include=*.md x ."
+
+
+def _snapshot(env, name, *options, mtime=1_000):
+    d = env / "shell-snapshots"
+    d.mkdir(exist_ok=True)
+    f = d / name
+    f.write_text("\n".join(["# Shell Options", *(f"setopt {o}" for o in options), "# Aliases", ""]))
+    os.utime(f, (mtime, mtime))
+
+
+def _fires(mode=None, cmd=GLOB_CMD):
+    r = guard("Bash", {"command": cmd}, mode=mode)
+    if mode == "auto":
+        return r.returncode == 2
+    return "updatedInput" in r.stdout
+
+
+@pytest.mark.parametrize("mode", ["auto", "default"])
+def test_zsh_option_set_skips_the_rule(env, mode):
+    _install(env, GLOB_RULE)
+    _snapshot(env, "a.sh", "login", "nonomatch")
+    r = guard("Bash", {"command": GLOB_CMD}, mode=mode)
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+    assert not (env / "state" / "rule-fires.json").exists()
+
+
+@pytest.mark.parametrize("mode", ["auto", "default"])
+def test_zsh_option_absent_applies_the_rule(env, mode):
+    _install(env, GLOB_RULE)
+    assert _fires(mode)  # no snapshot directory
+    (env / "shell-snapshots").mkdir()
+    assert _fires(mode)  # no files
+    _snapshot(env, "a.sh", "login", "nonomatchx")
+    assert _fires(mode)  # exact name only
+
+
+def test_zsh_option_newest_snapshot_wins(env):
+    _install(env, GLOB_RULE)
+    _snapshot(env, "a.sh", "nonomatch", mtime=1_000)
+    _snapshot(env, "b.sh", "login", mtime=2_000)
+    assert _fires("auto")
+    _snapshot(env, "a.sh", "nonomatch", mtime=3_000)
+    assert not _fires("auto")
+
+
+def test_zsh_option_leaves_other_rules_alone(env):
+    _snapshot(env, "a.sh", "nonomatch")
+    _install(env, _rewrite_rule())  # same shape, no key
+    assert _fires("auto") and _fires("default")
+
+
+def test_zsh_option_leaves_the_brace_rule_alone(env):
+    """Braces still split under nonomatch, so unquoted-include-brace has no key."""
+    _snapshot(env, "a.sh", "nonomatch")
+    _install(env, GLOB_RULE)
+    _install(env, {
+        "id": "unquoted-include-brace", "tool": "Bash", "field": "command", "action": "block", "message": "m",
+        "pattern": r"(?:^|\s)--(?:include|exclude|exclude-dir|glob)=(?!['\"])(?=[^\s'\"\\]*[*?\[])[^\s'\"\\]*\{",
+        "tests": [{"input": "grep --include=*.{md,njk} x .", "expect": "block"}, {"input": GLOB_CMD, "expect": "pass"}],
+    })
+    r = guard("Bash", {"command": "grep -rln --include=*.{md,njk} foo ."})
+    assert r.returncode == 2 and "unquoted-include-brace" in r.stderr
+
+
+def test_keep_tests_ignore_the_zsh_option(env):
+    _install(env, GLOB_RULE)
+    _snapshot(env, "a.sh", "nonomatch")
+    assert cli("test", GLOB_RULE["id"]).returncode == 0
+
+
+@pytest.mark.parametrize("option", ["", "no_nomatch", 1, ["nonomatch"]])
+def test_zsh_option_must_be_a_setopt_name(env, option):
+    bad = env / "bad.json"
+    bad.write_text(json.dumps(_rewrite_rule(unless_zsh_option=option)))
+    assert "unless_zsh_option must be" in cli("add", str(bad)).stdout
+
+
+def test_snapshot_is_read_once_and_only_when_needed(env, monkeypatch):
+    import _rules
+    reads = []
+    monkeypatch.setattr(_rules, "shell_options", lambda: reads.append(1) or set())
+    rules = {"plain": {**_rewrite_rule(), "_effective": "rewrite"}}
+    _rules.evaluate(rules, "Bash", {"command": GLOB_CMD}, {})
+    assert reads == []
+    rules["keyed"] = {**GLOB_RULE, "_effective": "rewrite"}
+    ctx = {}
+    for _ in range(3):
+        _rules.evaluate(rules, "Bash", {"command": GLOB_CMD}, ctx)
+    assert reads == [1]

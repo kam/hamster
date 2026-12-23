@@ -8,6 +8,7 @@
   "message": "zsh globs an unquoted `--include=*.md` and aborts with `no matches found`; write --include=\"*.md\" (hamster quotes it when it can).",
   "source": "text",
   "keep": false,
+  "unless_zsh_option": "nonomatch",
   "tests": [
     {
       "input": "grep -rn --include=*.md 'cursor' content/",
