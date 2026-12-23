@@ -795,10 +795,55 @@ def test_zsh_option_leaves_the_brace_rule_alone(env):
     assert r.returncode == 2 and "unquoted-include-brace" in r.stderr
 
 
+SPACED_RULE = json.loads(
+    (ROOT / "tests" / "fixtures" / "rewrite-rules" / "unquoted-include-glob-spaced.json").read_text())
+
+
+@pytest.mark.parametrize("mode", ["auto", "default"])
+def test_spaced_globs_still_fire_with_the_zsh_option(env, mode):
+    """nonomatch keeps only unmatched globs: `-g *.md` still expands to file names."""
+    _install(env, GLOB_RULE)
+    _install(env, SPACED_RULE)
+    _snapshot(env, "a.sh", "nonomatch")
+    assert _fires(mode, "grep -rn --include *.md foo .")
+    assert _fires(mode, "rg -g *.md foo")
+    assert not _fires(mode, "grep -rn --include=*.md foo .")
+
+
+# The rule's keep-tests before the 2026-12-23 split: (input, output), None = refused.
+PRE_SPLIT_CAUGHT = [
+    ("grep -rn --include=*.md 'cursor' content/", "grep -rn --include=\"*.md\" 'cursor' content/"),
+    ("grep -r --exclude=*.min.js foo .", 'grep -r --exclude="*.min.js" foo .'),
+    ("grep -r --exclude-dir=node_* foo .", 'grep -r --exclude-dir="node_*" foo .'),
+    ("rg --glob=*.njk foo src", 'rg --glob="*.njk" foo src'),
+    ("grep -rn --include=*.md --include=*.rb foo .", 'grep -rn --include="*.md" --include="*.rb" foo .'),
+    ("grep -rn --include=[a-z]*.md foo .", 'grep -rn --include="[a-z]*.md" foo .'),
+    ("grep -rn --include *.md foo .", 'grep -rn --include "*.md" foo .'),
+    ("rg -g *.md foo", 'rg -g "*.md" foo'),
+    ("ls | rg -g *.md foo", 'ls | rg -g "*.md" foo'),
+    ('git commit -m "docs: use --include=*.md here"', None),
+    ('bash -c "grep -r --include=*.md x ."', None),
+]
+
+
+@pytest.mark.parametrize("cmd,output", PRE_SPLIT_CAUGHT)
+def test_the_split_rules_catch_what_the_single_rule_did(env, cmd, output):
+    _install(env, GLOB_RULE)
+    _install(env, SPACED_RULE)
+    r = guard("Bash", {"command": cmd})
+    if output is None:
+        assert r.returncode == 2 and r.stdout == ""
+    else:
+        assert json.loads(r.stdout)["hookSpecificOutput"]["updatedInput"]["command"] == output
+
+
 def test_keep_tests_ignore_the_zsh_option(env):
     _install(env, GLOB_RULE)
     _snapshot(env, "a.sh", "nonomatch")
-    assert cli("test", GLOB_RULE["id"]).returncode == 0
+    _install(env, SPACED_RULE)
+    r = cli("test")
+    assert r.returncode == 0, r.stdout
+    assert f"ok   {GLOB_RULE['id']}\n" in r.stdout and f"ok   {SPACED_RULE['id']}\n" in r.stdout
 
 
 @pytest.mark.parametrize("option", ["", "no_nomatch", 1, ["nonomatch"]])
